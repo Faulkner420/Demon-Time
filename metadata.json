@@ -1,0 +1,6 @@
+{
+  "name": "DemonTime™",
+  "description": "DemonTime™ — an enchanted forest creature-survivor RPG featuring detailed hooded heroes, elemental companion trios, and relentless horde survival across six mystical regions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

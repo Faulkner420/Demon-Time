@@ -299,6 +299,7 @@ export interface ChestReward {
   stones: { tier: StoneTier; element: ElementType; amount: number }[];
   bonusUpgrade?: UpgradeChoice;
   discoveredCreature?: { id: string; shiny: boolean };
+  duplicateCreature?: { id: string; shiny: boolean; count: number; xpValue: number };
   gearDrop?: GearItem;
   gemDrop?: GemItem;
 }
@@ -349,6 +350,10 @@ export interface PersistentSave {
   unlockedCreatures: string[];
   shinyCreatures: string[];
   equippedCreatures: string[];
+  secondCompanionUnlocked?: boolean;
+  companionLevels?: Record<string, number>;
+  companionXp?: Record<string, number>;
+  companionDuplicates?: Record<string, number>;
   equippedGear: Partial<Record<GearSlot, string>>;
   gearBag: GearItem[];
   gemBag: GemItem[];
@@ -373,13 +378,13 @@ export interface PersistentSave {
   selectedDifficulty: DifficultyMode;
   settings: {
     autoAim: boolean;
-    autoPick: boolean;
     muted: boolean;
     musicTrack: MusicTrackId;
     musicVolume: number;
     sfxVolume: number;
     reducedShake: boolean;
     showDamageNumbers: boolean;
+    autoCloudBackup?: boolean;
   };
 }
 
@@ -397,6 +402,7 @@ export interface RunSummary {
   stonesEarned: Record<StoneTier, number>;
   newRecord: boolean;
   newCreatures: { id: string; shiny: boolean }[];
+  duplicateDrops?: { id: string; count: number }[];
   gearFound: GearItem[];
   gemsFound: GemItem[];
 }
@@ -455,8 +461,13 @@ export interface HudSnapshot {
   levelUpChoices: UpgradeChoice[];
   chestReward: ChestReward | null;
   runSummary: RunSummary | null;
+  hordeRage: number;
+  hordeRageMax: number;
+  hordeRageActive: boolean;
+  hordeRageTimer: number;
+  hordeRageDuration: number;
+  hordeRageCount: number;
   toastMessage: string | null;
-  autoPick: boolean;
   autoAim: boolean;
   muted: boolean;
   miniMode: boolean;

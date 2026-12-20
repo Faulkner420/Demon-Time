@@ -8,10 +8,12 @@ import {
   Lock,
   MapPin,
   Shield,
+  ShieldAlert,
   Skull,
   Sparkles,
   Sword,
   Wind,
+  Zap,
 } from 'lucide-react';
 import {
   BESTIARY_ENTRIES,
@@ -30,12 +32,16 @@ interface BestiaryPanelProps {
   onUpdateSave: (updater: (prev: PersistentSave) => PersistentSave) => void;
 }
 
-type BestiaryFilter = 'all' | 'monsters' | 'bosses' | 'claimable';
+type BestiaryFilter = 'all' | 'monsters' | 'elites' | 'bosses' | 'claimable';
 
 function rankAccent(rank: BestiaryEntry['rank']): string {
   switch (rank) {
     case 'Sovereign Boss':
       return '#ffd966';
+    case 'Rift Guardian':
+      return '#a78bfa';
+    case 'Elite Commander':
+      return '#ffb84d';
     case 'Heavy':
       return '#f0a668';
     case 'Stalker':
@@ -329,11 +335,13 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
 
   const counts = useMemo(() => {
     let monsters = 0;
+    let elites = 0;
     let bosses = 0;
     let claimableEntries = 0;
     let totalClaimableCrystals = 0;
     for (const entry of BESTIARY_ENTRIES) {
       if (entry.isBoss) bosses += 1;
+      else if (entry.isElite) elites += 1;
       else monsters += 1;
       const kills = getBestiaryEntryKills(entry.id, save);
       const reward = getEntryClaimableCrystals(entry, kills, claimedSet);
@@ -342,12 +350,13 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
         totalClaimableCrystals += reward;
       }
     }
-    return { monsters, bosses, claimableEntries, totalClaimableCrystals };
+    return { monsters, elites, bosses, claimableEntries, totalClaimableCrystals };
   }, [save, claimedSet]);
 
   const filteredEntries = useMemo(() => {
     return BESTIARY_ENTRIES.filter((entry) => {
-      if (filter === 'monsters') return !entry.isBoss;
+      if (filter === 'monsters') return !entry.isBoss && !entry.isElite;
+      if (filter === 'elites') return Boolean(entry.isElite);
       if (filter === 'bosses') return entry.isBoss;
       if (filter === 'claimable') {
         const kills = getBestiaryEntryKills(entry.id, save);
@@ -359,8 +368,9 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
 
   const selectedEntry = useMemo(() => {
     return (
-      BESTIARY_ENTRIES.find((e) => e.id === selectedId) ??
+      filteredEntries.find((e) => e.id === selectedId) ??
       filteredEntries[0] ??
+      BESTIARY_ENTRIES.find((e) => e.id === selectedId) ??
       BESTIARY_ENTRIES[0]
     );
   }, [selectedId, filteredEntries]);
@@ -442,7 +452,7 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
                 Bestiary Codex
               </h2>
               <p className="text-xs text-[#bfb59f] mt-0.5">
-                Inspect defeated monsters, study elemental weaknesses, and claim crystal rewards for kill milestones.
+                Inspect defeated monsters, Elite Commanders, and Sovereign Bosses in interactive 360° 3D, study weaknesses, and claim crystal rewards.
               </p>
             </div>
           </div>
@@ -473,6 +483,7 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
               [
                 { id: 'all', label: `All (${stats.total})` },
                 { id: 'monsters', label: `Monsters (${counts.monsters})` },
+                { id: 'elites', label: `Elites (${counts.elites})` },
                 { id: 'bosses', label: `Bosses (${counts.bosses})` },
                 {
                   id: 'claimable',
@@ -541,7 +552,7 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
                 No milestones ready right now
               </div>
               <p className="text-xs text-[#aba390] mt-1">
-                Keep hunting monsters and Sovereign Bosses to unlock new Bestiary crystal rewards.
+                Keep hunting monsters, Elite Commanders, and Sovereign Bosses to unlock new Bestiary crystal rewards.
               </p>
               <button
                 onClick={() => setFilter('all')}
@@ -585,8 +596,14 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
                         }}
                       >
                         <MonsterCrestGlyph entry={entry} discovered={discovered} size="sm" />
-                        {entry.isBoss && (
+                        {entry.isRiftGuardian && (
+                          <Zap className="w-3.5 h-3.5 text-[#a78bfa] fill-[#a78bfa]/30 absolute -top-1.5 -right-1.5 drop-shadow" />
+                        )}
+                        {entry.isBoss && !entry.isRiftGuardian && (
                           <Crown className="w-3 h-3 text-[#ffd966] fill-[#ffd966]/35 absolute -top-1.5 -right-1.5 drop-shadow" />
+                        )}
+                        {entry.isElite && !entry.isBoss && (
+                          <ShieldAlert className="w-3.5 h-3.5 text-[#ffb84d] fill-[#ffb84d]/25 absolute -top-1.5 -right-1.5 drop-shadow" />
                         )}
                       </div>
 

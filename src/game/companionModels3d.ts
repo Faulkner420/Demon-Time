@@ -15,10 +15,17 @@ export interface CompanionModelRig {
   rightWing?: THREE.Group;
   frontLeftLeg?: THREE.Group;
   frontRightLeg?: THREE.Group;
+  midLeftLeg?: THREE.Group;
+  midRightLeg?: THREE.Group;
   backLeftLeg?: THREE.Group;
   backRightLeg?: THREE.Group;
   orbitRingA?: THREE.Object3D;
   orbitRingB?: THREE.Object3D;
+  wispGroup?: THREE.Group;
+  auraRing?: THREE.Mesh;
+  auraMat?: THREE.MeshBasicMaterial;
+  emissiveMats?: THREE.MeshStandardMaterial[];
+  baseEmissiveIntensities?: number[];
   lastX?: number;
   lastZ?: number;
   gaitPhase?: number;
@@ -298,6 +305,68 @@ function buildTailFan(mat: THREE.Material, accentMat: THREE.Material, len = 0.44
   return g;
 }
 
+// Ornate braided gold collar with hanging faceted elemental crystal medallion
+function addOrnateCollar(
+  parent: THREE.Group,
+  radius: number,
+  y: number,
+  z: number,
+  goldMat: THREE.Material,
+  jewelMat: THREE.Material,
+  tiltX = 0.28
+) {
+  const collar = new THREE.Group();
+  collar.position.set(0, y, z);
+  collar.rotation.x = tiltX;
+  const band = new THREE.Mesh(
+    cachedGeo(`pet_col_${radius.toFixed(2)}`, () => new THREE.TorusGeometry(radius, 0.022, 10, 24)),
+    goldMat
+  );
+  band.rotation.x = Math.PI / 2;
+  collar.add(band);
+
+  const clasp = new THREE.Mesh(
+    cachedGeo('pet_col_clasp', () => new THREE.OctahedronGeometry(0.052, 0)),
+    jewelMat
+  );
+  clasp.position.set(0, -0.055, radius + 0.025);
+  clasp.scale.set(0.85, 1.25, 0.65);
+  collar.add(clasp);
+
+  for (const dir of [-1, 1]) {
+    const rivet = new THREE.Mesh(
+      cachedGeo('pet_col_riv', () => new THREE.SphereGeometry(0.022, 8, 8)),
+      goldMat
+    );
+    rivet.position.set(dir * radius * 0.72, 0, radius * 0.7);
+    collar.add(rivet);
+  }
+  parent.add(collar);
+}
+
+// Sculpted curved raptor talons tucked beneath avian torsos
+function addTalonPair(parent: THREE.Group, spread: number, y: number, z: number, goldMat: THREE.Material) {
+  const clawGeo = cachedGeo('pet_talon_c', () => new THREE.ConeGeometry(0.024, 0.14, 7));
+  for (const dir of [-1, 1]) {
+    const foot = new THREE.Group();
+    foot.position.set(dir * spread, y, z);
+    const leg = new THREE.Mesh(
+      cachedGeo('pet_talon_l', () => new THREE.CylinderGeometry(0.028, 0.022, 0.16, 8)),
+      goldMat
+    );
+    leg.position.y = -0.04;
+    foot.add(leg);
+    for (let t = -1; t <= 1; t++) {
+      const toe = new THREE.Mesh(clawGeo, goldMat);
+      toe.position.set(t * 0.032, -0.12, 0.06);
+      toe.rotation.x = Math.PI * 0.52;
+      toe.rotation.z = -t * 0.28;
+      foot.add(toe);
+    }
+    parent.add(foot);
+  }
+}
+
 export function createCompanionModel(def: CreatureDefinition, shiny: boolean): CompanionModelRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -360,6 +429,22 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
     roughness: 0.46,
     clearcoat: 0.2,
   });
+  const runeGlowMat = new THREE.MeshPhysicalMaterial({
+    color: elemHex,
+    emissive: elemHex,
+    emissiveIntensity: shiny ? 1.25 : 0.78,
+    roughness: 0.12,
+    metalness: 0.22,
+    clearcoat: 1.0,
+  });
+  const saddleClothMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(primary).multiplyScalar(0.72),
+    roughness: 0.72,
+    sheen: 0.85,
+    sheenRoughness: 0.55,
+    sheenColor: new THREE.Color(accent),
+  });
+  const emissiveMats: THREE.MeshStandardMaterial[] = [accentMat, runeGlowMat];
 
   let locomotion: CompanionLocomotion = 'quadruped';
   let head: THREE.Group | undefined;
@@ -368,6 +453,8 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
   let rightWing: THREE.Group | undefined;
   let frontLeftLeg: THREE.Group | undefined;
   let frontRightLeg: THREE.Group | undefined;
+  let midLeftLeg: THREE.Group | undefined;
+  let midRightLeg: THREE.Group | undefined;
   let backLeftLeg: THREE.Group | undefined;
   let backRightLeg: THREE.Group | undefined;
   let orbitRingA: THREE.Object3D | undefined;
@@ -422,7 +509,44 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       leaf.position.set(0.06, 0.39, 0.02);
       leaf.rotation.z = 0.4;
       head.add(yuzu, leaf);
+      // Twin delicate blossom buds beside the yuzu fruit
+      for (const dir of [-1, 1]) {
+        const bud = new THREE.Mesh(cachedGeo('capy_bud', () => new THREE.SphereGeometry(0.036, 10, 8)), creamMat);
+        bud.position.set(dir * 0.1, 0.25, 0.04);
+        head.add(bud);
+      }
       body.add(head);
+
+      // Woven sage saddle wrap + gold trim + side rune scroll satchel
+      const wrap = new THREE.Mesh(
+        cachedGeo('capy_wrap', () => new THREE.CylinderGeometry(0.39, 0.41, 0.42, 20, 1, false, -0.1, Math.PI + 0.2)),
+        saddleClothMat
+      );
+      wrap.rotation.z = Math.PI / 2;
+      wrap.position.set(0, 0.43, -0.05);
+      wrap.castShadow = true;
+      body.add(wrap);
+      const wrapTrim = new THREE.Mesh(
+        cachedGeo('capy_wtrim', () => new THREE.TorusGeometry(0.395, 0.018, 8, 24, Math.PI)),
+        goldMat
+      );
+      wrapTrim.position.set(0, 0.43, 0.16);
+      body.add(wrapTrim);
+      for (const dir of [-1, 1]) {
+        const pouch = new THREE.Mesh(cachedGeo('capy_pouch', () => new THREE.BoxGeometry(0.11, 0.14, 0.18)), darkMat);
+        pouch.position.set(dir * 0.36, 0.44, -0.12);
+        pouch.rotation.z = dir * -0.22;
+        const pGem = new THREE.Mesh(cachedGeo('capy_pgem', () => new THREE.OctahedronGeometry(0.04, 0)), runeGlowMat);
+        pGem.position.set(dir * 0.42, 0.45, -0.12);
+        body.add(pouch, pGem);
+      }
+      addOrnateCollar(body, 0.25, 0.5, 0.28, goldMat, runeGlowMat, 0.38);
+
+      tail = new THREE.Group();
+      tail.position.set(0, 0.38, -0.58);
+      const puff = new THREE.Mesh(cachedGeo('capy_puff', () => new THREE.SphereGeometry(0.072, 10, 8)), creamMat);
+      tail.add(puff);
+      body.add(tail);
 
       frontLeftLeg = makePetLeg(-0.2, 0.28, 0.24, 0.28, 0.082, furMat, darkMat);
       frontRightLeg = makePetLeg(0.2, 0.28, 0.24, 0.28, 0.082, furMat, darkMat);
@@ -471,14 +595,23 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 10), darkMat);
       tip.rotation.x = Math.PI * 0.62;
       tip.position.set(0, -0.08, 0.7);
-      head.add(beak, tip);
+      // Ornate gold brow circlet & crest plume
+      const browRing = new THREE.Mesh(cachedGeo('tcn_brow', () => new THREE.TorusGeometry(0.16, 0.016, 8, 22, Math.PI)), goldMat);
+      browRing.position.set(0, 0.11, 0.08);
+      browRing.rotation.x = -0.35;
+      const browGem = new THREE.Mesh(cachedGeo('tcn_gem', () => new THREE.OctahedronGeometry(0.044, 0)), runeGlowMat);
+      browGem.position.set(0, 0.21, 0.17);
+      head.add(beak, tip, browRing, browGem);
       body.add(head);
+
+      addOrnateCollar(body, 0.2, 0.82, 0.08, goldMat, runeGlowMat, 0.2);
+      addTalonPair(body, 0.11, 0.34, 0.04, goldMat);
 
       tail = buildTailFan(furMat, accentMat, 0.46, 5);
       tail.position.set(0, 0.42, -0.26);
       body.add(tail);
 
-      const wings = buildPetWings(primary, accent, 0.84, 0.68, -0.08, false, 0.14);
+      const wings = buildPetWings(primary, accent, 0.84, 0.68, -0.08, false, 0.18);
       body.add(wings.group);
       leftWing = wings.left;
       rightWing = wings.right;
@@ -525,6 +658,25 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       }
       body.add(head);
 
+      // Glowing dorsal ember/spore crest ridge crystals along spine
+      for (let r = 0; r < 4; r++) {
+        const cr = new THREE.Mesh(cachedGeo('frg_cr', () => new THREE.OctahedronGeometry(0.06 - 0.008 * 1, 0)), runeGlowMat);
+        const s = 1 - r * 0.14;
+        cr.scale.set(0.75 * s, 1.4 * s, 0.9 * s);
+        cr.position.set(0, 0.54 - r * 0.025, 0.08 - r * 0.14);
+        body.add(cr);
+      }
+      // Sculpted lotus-petal collar ruff
+      for (let p = 0; p < 6; p++) {
+        const pa = (p / 6) * Math.PI * 2;
+        const petal = new THREE.Mesh(cachedGeo('frg_pet', () => new THREE.SphereGeometry(0.085, 10, 8)), accentMat);
+        petal.scale.set(0.7, 0.25, 1.35);
+        petal.position.set(Math.sin(pa) * 0.26, 0.34, 0.1 + Math.cos(pa) * 0.2);
+        petal.rotation.y = pa;
+        petal.rotation.x = 0.35;
+        body.add(petal);
+      }
+
       frontLeftLeg = makePetLeg(-0.24, 0.24, 0.2, 0.24, 0.06, skinMat, accentMat);
       frontRightLeg = makePetLeg(0.24, 0.24, 0.2, 0.24, 0.06, skinMat, accentMat);
       backLeftLeg = makePetLeg(-0.32, 0.26, -0.18, 0.26, 0.095, skinMat, accentMat);
@@ -570,9 +722,22 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
         club.position.set(dir * 0.24, 0.38, 0.14);
         head.add(ant, club);
       }
+      // Glowing chest lantern crystal & delicate folded insect leg struts
+      const chestGem = new THREE.Mesh(cachedGeo('bug_gem', () => new THREE.OctahedronGeometry(0.068, 0)), runeGlowMat);
+      chestGem.position.set(0, 0.78, 0.17);
+      body.add(chestGem);
+      const crest = new THREE.Mesh(cachedGeo('bug_crest', () => new THREE.TorusGeometry(0.11, 0.015, 8, 18, Math.PI)), goldMat);
+      crest.position.set(0, 0.11, 0.06);
+      head.add(crest);
       body.add(head);
 
-      const wings = buildPetWings(primary, accent, isMoth ? 1.04 : 0.96, 0.74, -0.08, true, isMoth ? 0.42 : 0.34);
+      const wings = buildPetWings(primary, accent, isMoth ? 1.04 : 0.96, 0.74, -0.08, true, isMoth ? 0.45 : 0.36);
+      // Shimmering rune gems mounted near wingtips
+      for (const dir of [-1, 1]) {
+        const wGem = new THREE.Mesh(cachedGeo('bug_wgem', () => new THREE.OctahedronGeometry(0.048, 0)), runeGlowMat);
+        wGem.position.set(dir * (isMoth ? 0.76 : 0.7), 0.18, 0.03);
+        (dir < 0 ? wings.left : wings.right).add(wGem);
+      }
       body.add(wings.group);
       leftWing = wings.left;
       rightWing = wings.right;
@@ -592,6 +757,18 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
         band.position.set(0, 0.26, b * 0.14);
         body.add(band);
       }
+      // Glowing elemental spine studs & shoulder pauldrons
+      for (let s = -1; s <= 1; s++) {
+        const stud = new THREE.Mesh(cachedGeo('arm_stud', () => new THREE.ConeGeometry(0.048, 0.13, 6)), runeGlowMat);
+        stud.position.set(0, 0.68 - Math.abs(s) * 0.05, s * 0.22);
+        body.add(stud);
+      }
+      for (const dir of [-1, 1]) {
+        const pauldron = new THREE.Mesh(cachedGeo('arm_pau', () => new THREE.SphereGeometry(0.14, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55)), goldMat);
+        pauldron.position.set(dir * 0.3, 0.32, 0.22);
+        pauldron.rotation.z = dir * -0.55;
+        body.add(pauldron);
+      }
 
       head = new THREE.Group();
       head.position.set(0, 0.32, 0.46);
@@ -599,7 +776,10 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       const snout = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.18, 6, 10), furMat);
       snout.rotation.x = Math.PI * 0.5;
       snout.position.set(0, -0.04, 0.18);
-      head.add(skull, snout);
+      const browPlate = new THREE.Mesh(cachedGeo('arm_brow', () => new THREE.ConeGeometry(0.09, 0.18, 6)), goldMat);
+      browPlate.position.set(0, 0.16, 0.06);
+      browPlate.rotation.x = 0.52;
+      head.add(skull, snout, browPlate);
       addLifelikeEyePair(head, accent, 0.05, 0.14, 0.12, 0.044, 0.05);
       addWetNose(head, -0.04, 0.3, 0.72);
       for (const dir of [-1, 1]) {
@@ -615,13 +795,15 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       const tMesh = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 10), scaleMat);
       tMesh.rotation.x = -Math.PI * 0.56;
       tMesh.position.set(0, -0.02, -0.2);
-      tail.add(tMesh);
+      const tMace = new THREE.Mesh(cachedGeo('arm_mace', () => new THREE.DodecahedronGeometry(0.11, 0)), goldMat);
+      tMace.position.set(0, -0.04, -0.42);
+      tail.add(tMesh, tMace);
       body.add(tail);
 
-      frontLeftLeg = makePetLeg(-0.22, 0.22, 0.22, 0.22, 0.072, furMat, darkMat);
-      frontRightLeg = makePetLeg(0.22, 0.22, 0.22, 0.22, 0.072, furMat, darkMat);
-      backLeftLeg = makePetLeg(-0.24, 0.22, -0.24, 0.22, 0.076, furMat, darkMat);
-      backRightLeg = makePetLeg(0.24, 0.22, -0.24, 0.22, 0.076, furMat, darkMat);
+      frontLeftLeg = makePetLeg(-0.22, 0.22, 0.22, 0.22, 0.072, furMat, goldMat);
+      frontRightLeg = makePetLeg(0.22, 0.22, 0.22, 0.22, 0.072, furMat, goldMat);
+      backLeftLeg = makePetLeg(-0.24, 0.22, -0.24, 0.22, 0.076, furMat, goldMat);
+      backRightLeg = makePetLeg(0.24, 0.22, -0.24, 0.22, 0.076, furMat, goldMat);
       body.add(frontLeftLeg, frontRightLeg, backLeftLeg, backRightLeg);
       break;
     }
@@ -655,7 +837,19 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       }
       body.add(head);
 
-      // Flowing sculpted finned salamander tail (replaces flat BoxGeometry!)
+      // Dorsal glowing ribbon fin along spine & crystalline water collar
+      const dorsalShape = new THREE.Shape();
+      dorsalShape.moveTo(-0.34, 0);
+      dorsalShape.quadraticCurveTo(0, 0.26, 0.34, 0.04);
+      dorsalShape.closePath();
+      const dorsalGeo = new THREE.ExtrudeGeometry(dorsalShape, { depth: 0.026, bevelEnabled: false });
+      dorsalGeo.rotateY(Math.PI / 2);
+      const dorsalFin = new THREE.Mesh(dorsalGeo, runeGlowMat);
+      dorsalFin.position.set(-0.013, 0.58, -0.06);
+      body.add(dorsalFin);
+      addOrnateCollar(body, 0.24, 0.48, 0.22, goldMat, runeGlowMat, 0.6);
+
+      // Flowing sculpted finned salamander tail with pearl drop jewels
       tail = new THREE.Group();
       tail.position.set(0, 0.42, -0.44);
       const finShape = new THREE.Shape();
@@ -666,6 +860,11 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.04, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, bevelSegments: 2 });
       finGeo.rotateY(Math.PI / 2);
       const finMesh = new THREE.Mesh(finGeo, new THREE.MeshPhysicalMaterial({ color: accent, transparent: true, opacity: 0.85, roughness: 0.2, clearcoat: 0.9 }));
+      for (const side of [-1, 1]) {
+        const pearl = new THREE.Mesh(cachedGeo('axo_pearl', () => new THREE.SphereGeometry(0.052, 12, 10)), runeGlowMat);
+        pearl.position.set(side * 0.22, 0.12, -0.42);
+        tail.add(pearl);
+      }
       tail.add(finMesh);
       body.add(tail);
 
@@ -720,7 +919,16 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       }
       body.add(head);
 
-      // Expressive articulated plumed tail
+      // Ornate chest harness with glowing elemental sigil gem & dorsal lightning/frost spines
+      addOrnateCollar(body, 0.26, 0.54, 0.22, goldMat, runeGlowMat, 0.52);
+      for (let s = 0; s < 3; s++) {
+        const crest = new THREE.Mesh(cachedGeo('cat_cr', () => new THREE.ConeGeometry(0.045, 0.16, 6)), runeGlowMat);
+        crest.position.set(0, 0.68 - s * 0.03, 0.06 - s * 0.16);
+        crest.rotation.x = -0.52;
+        body.add(crest);
+      }
+
+      // Expressive articulated plumed tail (twin kitsune tails for fox!)
       tail = new THREE.Group();
       tail.position.set(0, 0.44, -0.34);
       const tailCurve = new THREE.CatmullRomCurve3([
@@ -728,17 +936,38 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
         new THREE.Vector3(0, 0.2, -0.28),
         new THREE.Vector3(0, 0.44, -0.14),
       ]);
-      const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 14, isFox ? 0.115 : 0.058, 10, false), furMat);
-      tailMesh.castShadow = true;
-      const tailTip = new THREE.Mesh(new THREE.SphereGeometry(isFox ? 0.125 : 0.075, 14, 12), isFox ? creamMat : accentMat);
-      tailTip.position.set(0, 0.44, -0.14);
-      tail.add(tailMesh, tailTip);
+      const tailGeo = new THREE.TubeGeometry(tailCurve, 14, isFox ? 0.11 : 0.058, 10, false);
+      if (isFox) {
+        for (const dir of [-1, 1]) {
+          const tBranch = new THREE.Group();
+          tBranch.rotation.y = dir * 0.28;
+          tBranch.rotation.z = dir * -0.16;
+          const tMesh = new THREE.Mesh(tailGeo, furMat);
+          tMesh.castShadow = true;
+          const tTip = new THREE.Mesh(new THREE.SphereGeometry(0.118, 14, 12), runeGlowMat);
+          tTip.position.set(0, 0.44, -0.14);
+          tBranch.add(tMesh, tTip);
+          tail.add(tBranch);
+        }
+      } else {
+        const tailMesh = new THREE.Mesh(tailGeo, furMat);
+        tailMesh.castShadow = true;
+        const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), runeGlowMat);
+        tailTip.position.set(0, 0.44, -0.14);
+        tail.add(tailMesh, tailTip);
+      }
       body.add(tail);
 
       frontLeftLeg = makePetLeg(-0.17, 0.38, 0.24, 0.38, 0.066, furMat, isFox ? darkMat : furMat);
       frontRightLeg = makePetLeg(0.17, 0.38, 0.24, 0.38, 0.066, furMat, isFox ? darkMat : furMat);
       backLeftLeg = makePetLeg(-0.18, 0.38, -0.24, 0.38, 0.074, furMat, isFox ? darkMat : furMat);
       backRightLeg = makePetLeg(0.18, 0.38, -0.24, 0.38, 0.074, furMat, isFox ? darkMat : furMat);
+      for (const leg of [frontLeftLeg, frontRightLeg, backLeftLeg, backRightLeg]) {
+        const cuff = new THREE.Mesh(cachedGeo('cat_cuff', () => new THREE.TorusGeometry(0.064, 0.014, 8, 16)), goldMat);
+        cuff.rotation.x = Math.PI / 2;
+        cuff.position.y = -0.24;
+        leg.add(cuff);
+      }
       body.add(frontLeftLeg, frontRightLeg, backLeftLeg, backRightLeg);
       break;
     }
@@ -781,14 +1010,23 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       const beak = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.22, 10), goldMat);
       beak.rotation.x = Math.PI * 0.62;
       beak.position.set(0, -0.04, isOwl ? 0.29 : 0.27);
-      head.add(beak);
+      // Gold brow tiara + central glowing jewel
+      const tiara = new THREE.Mesh(cachedGeo('brd_tiara', () => new THREE.TorusGeometry(0.18, 0.017, 8, 22, Math.PI)), goldMat);
+      tiara.position.set(0, 0.13, 0.12);
+      tiara.rotation.x = -0.32;
+      const tGem = new THREE.Mesh(cachedGeo('brd_tgem', () => new THREE.OctahedronGeometry(0.052, 0)), runeGlowMat);
+      tGem.position.set(0, 0.22, 0.2);
+      head.add(beak, tiara, tGem);
       body.add(head);
+
+      addOrnateCollar(body, 0.22, 0.82, 0.07, goldMat, runeGlowMat, 0.24);
+      addTalonPair(body, 0.12, 0.34, 0.04, goldMat);
 
       tail = buildTailFan(furMat, accentMat, isOwl ? 0.38 : 0.68, 5);
       tail.position.set(0, 0.42, -0.24);
       body.add(tail);
 
-      const wings = buildPetWings(primary, accent, isOwl ? 0.92 : 0.98, 0.68, -0.1, false, 0.16);
+      const wings = buildPetWings(primary, accent, isOwl ? 0.92 : 0.98, 0.68, -0.1, false, 0.2);
       body.add(wings.group);
       leftWing = wings.left;
       rightWing = wings.right;
@@ -797,35 +1035,54 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
 
     case 'beetle': {
       locomotion = 'crawler';
-      // Complete sculpted iridescent scarab with head shield, compound eyes, antennae, horn & 6 articulated legs!
+      // Complete sculpted iridescent scarab with ornate elytra runes, bifurcated horn, mandibles & 6 articulated legs!
       const shell = new THREE.Mesh(new THREE.SphereGeometry(0.38, 26, 20), scaleMat);
       shell.scale.set(0.96, 0.78, 1.28);
       shell.position.set(0, 0.38, -0.06);
       shell.castShadow = true;
       body.add(shell);
-      const seam = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.68, 6, 12), accentMat);
+      const seam = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.68, 6, 12), runeGlowMat);
       seam.rotation.x = Math.PI / 2;
       seam.position.set(0, 0.56, -0.08);
       body.add(seam);
+      for (const dir of [-1, 1]) {
+        const elyRune = new THREE.Mesh(cachedGeo('btl_rune', () => new THREE.TorusGeometry(0.11, 0.015, 8, 16)), goldMat);
+        elyRune.position.set(dir * 0.19, 0.52, -0.1);
+        elyRune.rotation.x = Math.PI / 2;
+        elyRune.rotation.y = dir * 0.32;
+        body.add(elyRune);
+      }
 
       head = new THREE.Group();
       head.position.set(0, 0.38, 0.42);
       const shield = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), scaleMat);
       shield.scale.set(1.06, 0.76, 0.92);
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.44, 10), goldMat);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.46, 10), goldMat);
       horn.rotation.x = 0.68;
-      horn.position.set(0, 0.2, 0.16);
-      head.add(shield, horn);
+      horn.position.set(0, 0.21, 0.16);
+      const hornOrb = new THREE.Mesh(cachedGeo('btl_orb', () => new THREE.OctahedronGeometry(0.062, 0)), runeGlowMat);
+      hornOrb.position.set(0, 0.16, 0.26);
+      head.add(shield, horn, hornOrb);
+      for (const dir of [-1, 1]) {
+        const mandible = new THREE.Mesh(cachedGeo('btl_mand', () => new THREE.ConeGeometry(0.028, 0.16, 6)), goldMat);
+        mandible.position.set(dir * 0.12, -0.05, 0.2);
+        mandible.rotation.x = Math.PI * 0.48;
+        mandible.rotation.z = dir * 0.35;
+        head.add(mandible);
+      }
       addLifelikeEyePair(head, accent, 0.04, 0.14, 0.125, 0.042, 0.04);
       body.add(head);
 
-      frontLeftLeg = makePetLeg(-0.34, 0.26, 0.18, 0.24, 0.045, darkMat, goldMat);
-      frontRightLeg = makePetLeg(0.34, 0.26, 0.18, 0.24, 0.045, darkMat, goldMat);
-      backLeftLeg = makePetLeg(-0.34, 0.26, -0.2, 0.24, 0.045, darkMat, goldMat);
-      backRightLeg = makePetLeg(0.34, 0.26, -0.2, 0.24, 0.045, darkMat, goldMat);
-      body.add(frontLeftLeg, frontRightLeg, backLeftLeg, backRightLeg);
+      // True 6-legged scarab anatomy!
+      frontLeftLeg = makePetLeg(-0.34, 0.26, 0.2, 0.24, 0.045, darkMat, goldMat);
+      frontRightLeg = makePetLeg(0.34, 0.26, 0.2, 0.24, 0.045, darkMat, goldMat);
+      midLeftLeg = makePetLeg(-0.38, 0.25, -0.02, 0.24, 0.045, darkMat, goldMat);
+      midRightLeg = makePetLeg(0.38, 0.25, -0.02, 0.24, 0.045, darkMat, goldMat);
+      backLeftLeg = makePetLeg(-0.34, 0.26, -0.24, 0.24, 0.045, darkMat, goldMat);
+      backRightLeg = makePetLeg(0.34, 0.26, -0.24, 0.24, 0.045, darkMat, goldMat);
+      body.add(frontLeftLeg, frontRightLeg, midLeftLeg, midRightLeg, backLeftLeg, backRightLeg);
 
-      const wings = buildPetWings(primary, accent, 0.72, 0.54, -0.1, true, 0.36);
+      const wings = buildPetWings(primary, accent, 0.72, 0.54, -0.1, true, 0.4);
       body.add(wings.group);
       leftWing = wings.left;
       rightWing = wings.right;
@@ -863,6 +1120,22 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
         rim.position.set(dir * 0.16, 0.22, -0.03);
         head.add(ear, rim);
       }
+      // Ritual gold-tasseled blanket trim & glowing brow vine wreath
+      const blankTrim = new THREE.Mesh(cachedGeo('tap_trim', () => new THREE.TorusGeometry(0.39, 0.018, 8, 22, Math.PI)), goldMat);
+      blankTrim.position.set(0, 0.5, 0.19);
+      body.add(blankTrim);
+      for (const dir of [-1, 1]) {
+        for (let t = -1; t <= 1; t += 2) {
+          const tassel = new THREE.Mesh(cachedGeo('tap_tas', () => new THREE.ConeGeometry(0.036, 0.12, 6)), goldMat);
+          tassel.position.set(dir * 0.37, 0.34, -0.04 + t * 0.14);
+          tassel.rotation.x = Math.PI;
+          body.add(tassel);
+        }
+      }
+      const vineGem = new THREE.Mesh(cachedGeo('tap_gem', () => new THREE.OctahedronGeometry(0.056, 0)), runeGlowMat);
+      vineGem.position.set(0, 0.22, 0.12);
+      head.add(vineGem);
+      addOrnateCollar(body, 0.26, 0.52, 0.3, goldMat, runeGlowMat, 0.44);
       body.add(head);
 
       frontLeftLeg = makePetLeg(-0.22, 0.32, 0.26, 0.32, 0.082, furMat, darkMat);
@@ -894,11 +1167,23 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       }
       addLifelikeEyePair(head, accent, 0.03, 0.2, 0.115, 0.044, -0.05);
       addWetNose(head, -0.04, 0.24, 0.78);
-      // Curved living dome mushroom cap hat with glowing spots
+      // Curved living dome mushroom cap hat with glowing spots & tiny satellite toadstools
       const cap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), accentMat);
       cap.scale.set(1.08, 0.72, 1.08);
       cap.position.set(0, 0.16, 0);
       head.add(cap);
+      for (let sp = 0; sp < 5; sp++) {
+        const sa = (sp / 5) * Math.PI * 2 + 0.3;
+        const spot = new THREE.Mesh(cachedGeo('slt_spot', () => new THREE.SphereGeometry(0.048, 8, 8)), runeGlowMat);
+        spot.position.set(Math.sin(sa) * 0.22, 0.28 + (sp % 2) * 0.04, Math.cos(sa) * 0.22);
+        spot.scale.set(1.2, 0.48, 1.2);
+        head.add(spot);
+      }
+      // Hanging spore lantern orb on torso side
+      const lantern = new THREE.Mesh(cachedGeo('slt_lant', () => new THREE.OctahedronGeometry(0.068, 0)), runeGlowMat);
+      lantern.position.set(0.36, 0.42, 0.16);
+      body.add(lantern);
+      addOrnateCollar(body, 0.25, 0.66, 0.08, goldMat, runeGlowMat, 0.16);
       body.add(head);
 
       frontLeftLeg = makePetLeg(-0.26, 0.46, 0.16, 0.36, 0.075, furMat, creamMat);
@@ -939,13 +1224,23 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
       tail.add(tMesh);
       body.add(tail);
 
+      // Sacred astrolabe rings with 4 mounted faceted crystal satellites & celestial tiara
       const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.026, 12, 36), goldMat);
       ringA.position.set(0, 0.74, 0);
       ringA.rotation.x = Math.PI * 0.38;
+      for (let i = 0; i < 4; i++) {
+        const na = (i / 4) * Math.PI * 2;
+        const node = new THREE.Mesh(cachedGeo('spr_node', () => new THREE.OctahedronGeometry(0.056, 0)), runeGlowMat);
+        node.position.set(Math.cos(na) * 0.48, Math.sin(na) * 0.48, 0);
+        ringA.add(node);
+      }
       const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.022, 10, 36), accentMat);
       ringB.position.set(0, 0.74, 0);
       ringB.rotation.y = Math.PI * 0.35;
-      body.add(ringA, ringB);
+      const crown = new THREE.Mesh(cachedGeo('spr_crn', () => new THREE.TorusGeometry(0.18, 0.018, 8, 22)), goldMat);
+      crown.rotation.x = Math.PI / 2 - 0.12;
+      crown.position.set(0, 1.12, 0);
+      body.add(ringA, ringB, crown);
       orbitRingA = ringA;
       orbitRingB = ringB;
 
@@ -957,24 +1252,59 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
     }
   }
 
+  // Universal Elemental Companion Aura Ring & Orbiting Crystal Satellites (scaled by Rarity tier!)
+  const auraGeo = cachedGeo('pet_aura_ring', () => {
+    const g = new THREE.RingGeometry(0.52, 0.62, 36);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  });
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: shiny ? 0xffe47a : elemHex,
+    transparent: true,
+    opacity: shiny ? 0.48 : 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const auraRing = new THREE.Mesh(auraGeo, auraMat);
+  auraRing.position.y = 0.035;
+  root.add(auraRing);
+
+  const wispGroup = new THREE.Group();
+  wispGroup.position.set(0, 0.68, 0);
+  const satCount =
+    def.rarity === 'Ancestral' || def.rarity === 'Astral' || def.rarity === 'Boreal' || def.rarity === 'Solar' || def.rarity === 'Nebular'
+      ? 4
+      : def.rarity === 'Epic' || def.rarity === 'Rare'
+        ? 3
+        : 2;
+  const satGeo = cachedGeo('pet_sat_shard', () => new THREE.OctahedronGeometry(0.064, 0));
+  for (let i = 0; i < satCount; i++) {
+    const sa = (i / satCount) * Math.PI * 2;
+    const shard = new THREE.Mesh(satGeo, i % 2 === 0 ? runeGlowMat : goldMat);
+    shard.scale.set(0.75, 1.45, 0.75);
+    shard.position.set(Math.cos(sa) * 0.76, Math.sin(sa * 2) * 0.14, Math.sin(sa) * 0.76);
+    wispGroup.add(shard);
+  }
+  root.add(wispGroup);
+
   if (shiny) {
-    const haloGeo = new THREE.RingGeometry(0.44, 0.56, 36);
+    const haloGeo = new THREE.RingGeometry(0.42, 0.5, 36);
     haloGeo.rotateX(-Math.PI / 2);
     const halo = new THREE.Mesh(
       haloGeo,
       new THREE.MeshBasicMaterial({
         color: 0xffe47a,
         transparent: true,
-        opacity: 0.8,
+        opacity: 0.85,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
-    halo.position.y = 0.04;
+    halo.position.y = 0.05;
     root.add(halo);
 
     const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), goldMat);
-    star.position.set(0, 1.42, 0);
+    star.position.set(0, 1.48, 0);
     body.add(star);
   }
 
@@ -988,10 +1318,17 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
     rightWing,
     frontLeftLeg,
     frontRightLeg,
+    midLeftLeg,
+    midRightLeg,
     backLeftLeg,
     backRightLeg,
     orbitRingA,
     orbitRingB,
+    wispGroup,
+    auraRing,
+    auraMat,
+    emissiveMats,
+    baseEmissiveIntensities: emissiveMats.map((m) => m.emissiveIntensity),
     gaitPhase: Math.random() * Math.PI * 2,
   };
 }

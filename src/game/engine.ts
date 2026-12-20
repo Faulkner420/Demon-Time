@@ -4,6 +4,7 @@ import {
   ELEMENT_META,
   ENEMY_ARCHETYPES,
   MOVES,
+  RARITY_META,
   RELICS,
   getBiomeById,
   getCreatureById,
@@ -14,13 +15,17 @@ import {
   hasElementAdvantage,
 } from './data';
 import {
+  GEM_META,
   applyRunToBounties,
   computeEquippedGearTotals,
+  computeHeroVisualMods,
   createGearItem,
   createGem,
   ensureDailyBounties,
+  getRomanTier,
   rollGearRarity,
 } from './gearSystem';
+import { getCompanionDuplicateXpValue, getCompanionLevel } from './storage';
 import { computeRelicCollectionBonuses } from './achievements';
 import { WorldRenderer3D } from './world3d';
 import type {
@@ -68,6 +73,7 @@ interface EnemyEntity {
   isFinalBoss?: boolean;
   bossElement?: ElementType;
   bossAttackTimer?: number;
+  eliteAttackTimer?: number;
   bossPhase?: number;
   touchCooldown: number;
 }
@@ -118,11 +124,14 @@ interface PickupEntity {
   y: number;
   vx: number;
   vy: number;
-  kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest';
+  kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest' | 'crystal' | 'stone' | 'gem' | 'gear';
   value: number;
   life: number;
   magnetized: boolean;
   color: string;
+  stoneTier?: StoneTier;
+  gemItem?: GemItem;
+  gearItem?: GearItem;
 }
 
 interface ParticleEntity {
@@ -164,12 +173,17 @@ interface Afterimage {
 interface CompanionRuntime {
   id: string;
   shiny: boolean;
+  level: number;
   x: number;
   y: number;
   slotIndex: number;
   cooldownTimer: number;
   facing: number;
   facingAngle: number;
+  orbitAngle: number;
+  attackPulse: number;
+  joyPulse: number;
+  castCount: number;
 }
 
 interface AmbientMote {
@@ -180,10 +194,6 @@ interface AmbientMote {
   size: number;
   phase: number;
   alpha: number;
-}
-
-interface OrbitHitCooldown {
-  [enemyId: number]: number;
 }
 
 const TARGET_RUN_SECONDS = 360; // 6-minute intense Vigil run with bosses at 2:00, 4:00, and 6:00
@@ -224,6 +234,7 @@ export class GameEngine {
   private level = 1;
   private hurtFlash = 0;
   private heroAttackTimer = 0;
+  private heroOverchargeTimer = 0;
   private heroAttackDuration = 0.28;
   private heroAttackColor = '#ffd86b';
   private heroAttackHand: 'left' | 'right' = 'right';
@@ -268,11 +279,10 @@ export class GameEngine {
   private moves: ActiveMove[] = [];
   private relics: ActiveRelic[] = [];
   private companions: CompanionRuntime[] = [];
-  private orbitAngle = 0;
-  private orbitCooldowns: OrbitHitCooldown = {};
 
   private spawnTimer = 0;
   private eliteTimer = 18;
+  private hordeSurgeTimer = 26;
   private bossMilestonesSpawned = new Set<number>();
   private bossesDefeated = 0;
   private elitesKilledRun = 0;
@@ -283,6 +293,7 @@ export class GameEngine {
   private crystalsRun = 0;
   private stonesRun: Record<StoneTier, number> = { rough: 0, cut: 0, pure: 0 };
   private newCreaturesRun: { id: string; shiny: boolean }[] = [];
+  private duplicateDropsRun: Record<string, number> = {};
   private gearFoundRun: GearItem[] = [];
   private gemsFoundRun: GemItem[] = [];
   private colOut = { x: 0, y: 0, hit: false, nx: 0, nz: 0 };
@@ -292,6 +303,12 @@ export class GameEngine {
   private comboCrystalsRun = 0;
   private comboMilestonePulse = 0;
   private comboMilestonesHit = new Set<number>();
+  private hordeRage = 0;
+  private readonly hordeRageMax = 100;
+  private hordeRageActive = false;
+  private hordeRageTimer = 0;
+  private readonly hordeRageDuration = 10.0;
+  private hordeRageCount = 0;
   private regenAccumulator = 0;
   private rerollsLeft = 2;
   private levelUpChoices: UpgradeChoice[] = [];
@@ -541,15 +558,6 @@ export class GameEngine {
     this.emitSnapshot(true);
   }
 
-  toggleAutoPick() {
-    this.save = {
-      ...this.save,
-      settings: { ...this.save.settings, autoPick: !this.save.settings.autoPick },
-    };
-    this.onSaveUpdate(this.save);
-    this.emitSnapshot(true);
-  }
-
   toggleMiniMode() {
     this.miniMode = !this.miniMode;
     this.emitSnapshot(true);
@@ -616,21 +624,29 @@ export class GameEngine {
     this.facingAngle = 0;
     this.hurtFlash = 0;
     this.heroAttackTimer = 0;
+    this.heroOverchargeTimer = 0;
     this.invulnTimer = 0.8;
     this.dashTimer = 0;
     this.dashCooldown = 0;
     this.afterimages = [];
 
-    // Active companion pet (1 loyal partner trailing behind hero, fetching loot & unleashing signature skills)
-    this.companions = this.save.equippedCreatures.slice(0, 1).map((cid) => ({
+    // Active companion squad (up to 2 loyal partners when 2nd slot is unlocked)
+    const maxSlots = this.save.secondCompanionUnlocked ? 2 : 1;
+    const eqIds = this.save.equippedCreatures.slice(0, maxSlots);
+    this.companions = eqIds.map((cid, idx) => ({
       id: cid,
       shiny: this.save.shinyCreatures.includes(cid),
-      x: 0,
-      y: 56,
-      slotIndex: 0,
-      cooldownTimer: 0.45,
-      facing: 1,
+      level: getCompanionLevel(this.save, cid),
+      x: idx === 0 ? -42 : 42,
+      y: 52,
+      slotIndex: idx,
+      cooldownTimer: 0.4 + idx * 0.25,
+      facing: idx === 0 ? -1 : 1,
       facingAngle: this.facingAngle,
+      orbitAngle: idx === 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+      attackPulse: 0,
+      joyPulse: 0,
+      castCount: 0,
     }));
 
     this.maxHp = this.computeMaxHp();
@@ -646,6 +662,7 @@ export class GameEngine {
     this.crystalsRun = 0;
     this.stonesRun = { rough: 0, cut: 0, pure: 0 };
     this.newCreaturesRun = [];
+    this.duplicateDropsRun = {};
     this.gearFoundRun = [];
     this.gemsFoundRun = [];
     this.bossesDefeated = 0;
@@ -655,6 +672,10 @@ export class GameEngine {
     this.comboCrystalsRun = 0;
     this.comboMilestonePulse = 0;
     this.comboMilestonesHit.clear();
+    this.hordeRage = 0;
+    this.hordeRageActive = false;
+    this.hordeRageTimer = 0;
+    this.hordeRageCount = 0;
     this.warning = null;
     this.warningTimer = 0;
     this.rerollsLeft = 2;
@@ -667,7 +688,6 @@ export class GameEngine {
     this.particles = [];
     this.floatingNumbers = [];
     this.groundDecals = [];
-    this.orbitCooldowns = {};
     this.levelUpChoices = [];
     this.chestReward = null;
     this.runSummary = null;
@@ -685,13 +705,17 @@ export class GameEngine {
     ];
     this.relics = [];
 
-    this.spawnTimer = 0.25;
-    this.eliteTimer = 22;
+    this.spawnTimer = 0.2;
+    this.eliteTimer = 18;
+    this.hordeSurgeTimer = 26;
 
-    // Immediate opening pack so action feels alive from second 1
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI * 2) / 6;
-      this.spawnEnemyAt(this.pickEnemyArchetype(1), Math.cos(a) * 320, Math.sin(a) * 260, false);
+    // Larger encircling opening swarm so combat feels explosive from second 1
+    const openingCount = 18;
+    for (let i = 0; i < openingCount; i++) {
+      const a = (i * Math.PI * 2) / openingCount + (Math.random() - 0.5) * 0.12;
+      const rx = 310 + Math.random() * 140;
+      const ry = 250 + Math.random() * 120;
+      this.spawnEnemyAt(this.pickEnemyArchetype(1), Math.cos(a) * rx, Math.sin(a) * ry, false);
     }
 
     this.showToast(`Entered ${this.biome.name}`);
@@ -710,7 +734,8 @@ export class GameEngine {
     base += computeRelicCollectionBonuses(this.save).maxHp;
     for (const c of this.companions) {
       const def = getCreatureById(c.id);
-      if (def.bonusStat.kind === 'hp') base += def.bonusStat.value * (c.shiny ? 1.35 : 1);
+      const lvlMult = 1 + (c.level - 1) * 0.1;
+      if (def.bonusStat.kind === 'hp') base += def.bonusStat.value * (c.shiny ? 1.35 : 1) * lvlMult;
     }
     return Math.round(base);
   }
@@ -724,7 +749,8 @@ export class GameEngine {
     p += this.getComboMeta(this.combo).mult - 1;
     for (const c of this.companions) {
       const def = getCreatureById(c.id);
-      if (def.bonusStat.kind === 'power') p += def.bonusStat.value * (c.shiny ? 1.35 : 1);
+      const lvlMult = 1 + (c.level - 1) * 0.1;
+      if (def.bonusStat.kind === 'power') p += def.bonusStat.value * (c.shiny ? 1.35 : 1) * lvlMult;
     }
     return p;
   }
@@ -735,7 +761,8 @@ export class GameEngine {
     mult += computeRelicCollectionBonuses(this.save).moveSpeed;
     for (const c of this.companions) {
       const def = getCreatureById(c.id);
-      if (def.bonusStat.kind === 'speed') mult += def.bonusStat.value * (c.shiny ? 1.25 : 1);
+      const lvlMult = 1 + (c.level - 1) * 0.1;
+      if (def.bonusStat.kind === 'speed') mult += def.bonusStat.value * (c.shiny ? 1.25 : 1) * lvlMult;
     }
     return this.hero.stats.moveSpeed * mult;
   }
@@ -748,7 +775,8 @@ export class GameEngine {
       computeRelicCollectionBonuses(this.save).cooldownReduction;
     for (const c of this.companions) {
       const def = getCreatureById(c.id);
-      if (def.bonusStat.kind === 'cdr') cdr += def.bonusStat.value * (c.shiny ? 1.25 : 1);
+      const lvlMult = 1 + (c.level - 1) * 0.1;
+      if (def.bonusStat.kind === 'cdr') cdr += def.bonusStat.value * (c.shiny ? 1.25 : 1) * lvlMult;
     }
     return Math.min(0.62, cdr);
   }
@@ -761,7 +789,8 @@ export class GameEngine {
       computeRelicCollectionBonuses(this.save).critChance;
     for (const c of this.companions) {
       const def = getCreatureById(c.id);
-      if (def.bonusStat.kind === 'crit') crit += def.bonusStat.value * (c.shiny ? 1.3 : 1);
+      const lvlMult = 1 + (c.level - 1) * 0.1;
+      if (def.bonusStat.kind === 'crit') crit += def.bonusStat.value * (c.shiny ? 1.3 : 1) * lvlMult;
     }
     return Math.min(0.85, crit);
   }
@@ -773,7 +802,8 @@ export class GameEngine {
       computeRelicCollectionBonuses(this.save).pickupRange;
     for (const c of this.companions) {
       const def = getCreatureById(c.id);
-      if (def.bonusStat.kind === 'pickup') range += def.bonusStat.value;
+      const lvlMult = 1 + (c.level - 1) * 0.1;
+      if (def.bonusStat.kind === 'pickup') range += def.bonusStat.value * lvlMult;
     }
     return range;
   }
@@ -925,6 +955,7 @@ export class GameEngine {
     if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt);
     if (this.heroAttackTimer > 0) this.heroAttackTimer = Math.max(0, this.heroAttackTimer - dt);
+    if (this.heroOverchargeTimer > 0) this.heroOverchargeTimer = Math.max(0, this.heroOverchargeTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.comboTimer > 0) {
@@ -933,6 +964,16 @@ export class GameEngine {
         this.combo = 0;
         this.comboTimer = 0;
         this.comboMilestonesHit.clear();
+      }
+    }
+    if (this.hordeRageActive) {
+      this.hordeRageTimer -= dt;
+      if (this.hordeRageTimer <= 0) {
+        this.hordeRageActive = false;
+        this.hordeRageTimer = 0;
+        this.hordeRage = 0;
+      } else {
+        this.hordeRage = (this.hordeRageTimer / this.hordeRageDuration) * this.hordeRageMax;
       }
     }
 
@@ -1107,9 +1148,25 @@ export class GameEngine {
         const pk = this.pickups[i];
         const dHero = Math.hypot(pk.x - this.px, pk.y - this.py);
         if (dHero > fetchRadius) continue;
-        // Prioritize rare/valuable loot first (chest > magnet > berry > gold > xp)
+        // Prioritize rare/valuable loot first (gear > gem > chest > stone > crystal > magnet > berry > gold > xp)
         const priorityBias =
-          pk.kind === 'chest' ? -240 : pk.kind === 'magnet' ? -180 : pk.kind === 'berry' ? -130 : pk.kind === 'gold' ? -45 : 0;
+          pk.kind === 'gear'
+            ? -340
+            : pk.kind === 'gem'
+              ? -300
+              : pk.kind === 'chest'
+                ? -260
+                : pk.kind === 'stone'
+                  ? -220
+                  : pk.kind === 'crystal'
+                    ? -200
+                    : pk.kind === 'magnet'
+                      ? -180
+                      : pk.kind === 'berry'
+                        ? -130
+                        : pk.kind === 'gold'
+                          ? -45
+                          : 0;
         const dPet = Math.hypot(pk.x - comp.x, pk.y - comp.y);
         const score = dPet + priorityBias;
         if (score < bestScore) {
@@ -1123,7 +1180,7 @@ export class GameEngine {
         const ldx = pk.x - comp.x;
         const ldy = pk.y - comp.y;
         const ldist = Math.hypot(ldx, ldy) || 1;
-        const fetchSpeed = isShiny ? 480 : 430;
+        const fetchSpeed = (isShiny ? 480 : 430) * (this.hordeRageActive ? 1.35 : 1);
         const step = Math.min(ldist, fetchSpeed * dt);
         comp.x += (ldx / ldist) * step;
         comp.y += (ldy / ldist) * step;
@@ -1134,39 +1191,75 @@ export class GameEngine {
 
         // Subtle sparkling sprint trail while fetching loot
         if (Math.random() < dt * 16) {
-          this.spawnParticle(comp.x, comp.y, (Math.random() - 0.5) * 28, (Math.random() - 0.5) * 28, 2.4, pk.kind === 'chest' ? '#ffd966' : color, 0.22);
+          this.spawnParticle(
+            comp.x,
+            comp.y,
+            (Math.random() - 0.5) * 28,
+            (Math.random() - 0.5) * 28,
+            2.4,
+            pk.kind === 'chest' ? '#ffd966' : pk.kind === 'gear' || pk.kind === 'gem' ? pk.color : color,
+            0.22
+          );
         }
 
-        // Pull non-chest loot smoothly in the last bit & collect directly for hero!
-        if (pk.kind !== 'chest' && ldist < 62) {
+        // Pull non-beacon loot smoothly in the last bit & collect directly for hero!
+        if (pk.kind !== 'chest' && pk.kind !== 'gear' && ldist < 62) {
           pk.x += (comp.x - pk.x) * Math.min(1, 16 * dt);
           pk.y += (comp.y - pk.y) * Math.min(1, 16 * dt);
         }
         if (ldist < 28) {
           const px = pk.x;
           const py = pk.y;
-          const pColor = pk.kind === 'chest' ? '#ffd966' : pk.kind === 'berry' ? '#6ff29d' : color;
+          const pColor =
+            pk.kind === 'chest'
+              ? '#ffd966'
+              : pk.kind === 'berry'
+                ? '#6ff29d'
+                : pk.kind === 'gear' || pk.kind === 'gem' || pk.kind === 'crystal' || pk.kind === 'stone'
+                  ? pk.color
+                  : color;
           this.pickups.splice(lootTargetIdx, 1);
           this.collectPickup(pk);
+          // Looting rare drops excites the pet: happy hop & instant 35% cooldown reduction!
+          if (pk.kind === 'gear' || pk.kind === 'gem' || pk.kind === 'chest' || pk.kind === 'stone' || pk.kind === 'crystal') {
+            comp.joyPulse = 1.0;
+            comp.cooldownTimer *= 0.65;
+          } else {
+            comp.joyPulse = Math.max(comp.joyPulse, 0.45);
+          }
           for (let s = 0; s < 6; s++) {
             const sa = (s / 6) * Math.PI * 2 + Math.random() * 0.4;
             this.spawnParticle(px, py, Math.cos(sa) * 75, Math.sin(sa) * 75, 3.0, pColor, 0.3);
           }
         }
       } else {
-        // Default loyalty posture: smoothly trail behind the player
-        const targetX = this.px + backX * 56;
-        const targetY = this.py + backY * 56;
+        // Smart combat posture: orbit-flank toward the nearest threat when fighting, trail behind hero when safe
+        const nearestThreat = this.findNearestEnemy(this.px, this.py, def.range * 1.15);
+        comp.orbitAngle += dt * (this.hordeRageActive ? 2.4 : nearestThreat ? 1.55 : 0.65);
+        const flankSide = comp.slotIndex % 2 === 0 ? -1 : 1;
+        let targetX = this.px + backX * 56 + -backY * flankSide * 44;
+        let targetY = this.py + backY * 56 + backX * flankSide * 44;
+        if (nearestThreat) {
+          const threatAng = Math.atan2(nearestThreat.y - this.py, nearestThreat.x - this.px);
+          const flankAng = threatAng + Math.sin(comp.orbitAngle) * 0.9 + flankSide * 0.45;
+          const flankDist = this.hordeRageActive ? 88 : 74;
+          targetX = this.px + Math.cos(flankAng) * flankDist;
+          targetY = this.py + Math.sin(flankAng) * flankDist;
+        }
         const dx = targetX - comp.x;
         const dy = targetY - comp.y;
         const dist = Math.hypot(dx, dy);
-        const followRate = Math.min(1, (dist > 140 ? 9.5 : 6.2) * dt);
+        const followRate = Math.min(1, (dist > 140 ? 9.8 : 6.6) * dt);
         comp.x += dx * followRate;
         comp.y += dy * followRate;
 
-        const desiredAngle = dist > 10 ? Math.atan2(dy, dx) : this.facingAngle;
+        const desiredAngle = nearestThreat
+          ? Math.atan2(nearestThreat.y - comp.y, nearestThreat.x - comp.x)
+          : dist > 10
+            ? Math.atan2(dy, dx)
+            : this.facingAngle;
         const angDiff = normalizeAngle(desiredAngle - comp.facingAngle);
-        comp.facingAngle += angDiff * Math.min(1, 9.5 * dt);
+        comp.facingAngle += angDiff * Math.min(1, 10.5 * dt);
         if (Math.abs(dx) > 1) comp.facing = dx >= 0 ? 1 : -1;
       }
 
@@ -1175,21 +1268,74 @@ export class GameEngine {
       comp.x = pCol.x;
       comp.y = pCol.y;
 
-      // Unique signature combat ability & visual effect per pet!
+      // Fiery overdrive sparks when Horde Rage is active
+      if (this.hordeRageActive && Math.random() < dt * 18) {
+        const ra = Math.random() * Math.PI * 2;
+        this.spawnParticle(
+          comp.x + Math.cos(ra) * 14,
+          comp.y + Math.sin(ra) * 14,
+          Math.cos(ra) * 32,
+          Math.sin(ra) * 32,
+          3.2,
+          Math.random() < 0.5 ? '#ff5722' : '#ffe066',
+          0.26
+        );
+      }
+
+      // Decay expressive animation pulses
+      if (comp.attackPulse > 0) comp.attackPulse = Math.max(0, comp.attackPulse - dt * 3.4);
+      if (comp.joyPulse > 0) comp.joyPulse = Math.max(0, comp.joyPulse - dt * 2.8);
+
+      // Unique signature combat ability & visual effect per pet! (Every 3rd cast, or every 2nd at Lv.7+, = OVERCHARGE finale!)
       comp.cooldownTimer -= dt;
       if (comp.cooldownTimer <= 0) {
-        const target = this.findNearestEnemy(comp.x, comp.y, def.range);
+        const lvlRange = def.range * (1 + (comp.level - 1) * 0.04);
+        const target = this.findNearestEnemy(comp.x, comp.y, lvlRange);
         if (target) {
-          comp.cooldownTimer = Math.max(0.45, def.cooldown * (1 - cdr));
-          const dmg = def.damage * power * (isShiny ? 1.35 : 1);
+          const rageSpeedMult = this.hordeRageActive ? 2.0 : 1.0;
+          const lvlCdMult = Math.max(0.62, 1 - (comp.level - 1) * 0.04);
+          const lvlDmgMult = 1 + (comp.level - 1) * 0.18;
+          const overchargeEvery = comp.level >= 7 ? 2 : 3;
+          comp.cooldownTimer = Math.max(
+            this.hordeRageActive ? 0.2 : 0.4,
+            (def.cooldown * lvlCdMult * (1 - cdr)) / rageSpeedMult
+          );
+          comp.castCount += 1;
+          const isOvercharge = comp.castCount % overchargeEvery === 0;
+          comp.attackPulse = isOvercharge ? 1.25 : 1.0;
+          const dmg = def.damage * power * lvlDmgMult * (isShiny ? 1.35 : 1) * (isOvercharge ? 1.65 : 1);
           const ang = Math.atan2(target.y - comp.y, target.x - comp.x);
           comp.facing = Math.cos(ang) >= 0 ? 1 : -1;
           comp.facingAngle = ang;
 
-          for (let s = 0; s < 6; s++) {
-            const sa = ang + (Math.random() - 0.5) * 1.1;
-            const spd = 48 + Math.random() * 72;
-            this.spawnParticle(comp.x, comp.y, Math.cos(sa) * spd, Math.sin(sa) * spd, 3.2, color, 0.28 + Math.random() * 0.14);
+          if (isOvercharge) {
+            this.heroOverchargeTimer = Math.max(this.heroOverchargeTimer, 2.6);
+            this.areas.push({ x: comp.x, y: comp.y, radius: 14, maxRadius: 96, life: 0.34, maxLife: 0.34, color, kind: 'ring' });
+            for (const e of this.enemies) {
+              if (Math.hypot(e.x - comp.x, e.y - comp.y) <= 96 + e.arch.radius) {
+                this.damageEnemy(e, dmg * 0.45, def.element, 120, Math.atan2(e.y - comp.y, e.x - comp.x));
+              }
+            }
+            this.floatingNumbers.push({
+              x: comp.x,
+              y: comp.y - 26,
+              vx: 0,
+              vy: -42,
+              text: 'OVERCHARGE!',
+              color: '#fff2a6',
+              life: 0.85,
+              maxLife: 0.85,
+              scale: 0.92,
+              kind: 'advantage',
+              glow: color,
+            });
+          }
+
+          const burstCount = isOvercharge ? 12 : 6;
+          for (let s = 0; s < burstCount; s++) {
+            const sa = isOvercharge ? (s / burstCount) * Math.PI * 2 : ang + (Math.random() - 0.5) * 1.1;
+            const spd = (isOvercharge ? 85 : 48) + Math.random() * 72;
+            this.spawnParticle(comp.x, comp.y, Math.cos(sa) * spd, Math.sin(sa) * spd, isOvercharge ? 4.0 : 3.2, color, 0.28 + Math.random() * 0.14);
           }
 
           switch (comp.id) {
@@ -1524,38 +1670,11 @@ export class GameEngine {
   private updateMoves(dt: number) {
     const cdr = this.computeCdr();
     const power = this.computePower();
-    this.orbitAngle += dt * 3.1;
-
-    for (const enemyIdStr of Object.keys(this.orbitCooldowns)) {
-      const id = Number(enemyIdStr);
-      this.orbitCooldowns[id] -= dt;
-      if (this.orbitCooldowns[id] <= 0) delete this.orbitCooldowns[id];
-    }
 
     for (const m of this.moves) {
       const def = getMoveById(m.id);
       const lvl = m.level;
       const dmg = def.baseDamage * (1 + (lvl - 1) * 0.26) * (m.evolved ? 1.55 : 1) * power;
-
-      if (def.pattern === 'orbit') {
-        // Always-active orbiting Bastion shields
-        const count = def.baseCount + Math.floor(lvl / 2) + (m.evolved ? 2 : 0);
-        const radius = def.baseRange + lvl * 8 + (m.evolved ? 22 : 0);
-        const shieldRadius = m.evolved ? 20 : 15;
-        for (let i = 0; i < count; i++) {
-          const a = this.orbitAngle + (i * Math.PI * 2) / count;
-          const sx = this.px + Math.cos(a) * radius;
-          const sy = this.py + Math.sin(a) * radius;
-          for (const e of this.enemies) {
-            if (this.orbitCooldowns[e.id]) continue;
-            if (Math.hypot(e.x - sx, e.y - sy) <= shieldRadius + e.arch.radius) {
-              this.orbitCooldowns[e.id] = 0.34;
-              this.damageEnemy(e, dmg, def.element, m.evolved ? 260 : 185, Math.atan2(e.y - this.py, e.x - this.px));
-            }
-          }
-        }
-        continue;
-      }
 
       m.cooldownTimer -= dt;
       if (m.cooldownTimer > 0) continue;
@@ -1751,6 +1870,7 @@ export class GameEngine {
         }
         case 'nova': {
           const radius = def.baseRange + lvl * 18 + (m.evolved ? 52 : 0);
+          const isEarth = def.element === 'earth';
           this.areas.push({
             x: this.px,
             y: this.py,
@@ -1758,15 +1878,22 @@ export class GameEngine {
             maxRadius: radius,
             life: 0.48,
             maxLife: 0.48,
-            color: m.evolved ? '#c2ff5e' : color,
+            color: m.evolved ? (isEarth ? '#ffd966' : '#c2ff5e') : color,
             kind: 'ring',
           });
           for (const e of this.enemies) {
             if (Math.hypot(e.x - this.px, e.y - this.py) <= radius + e.arch.radius) {
-              this.damageEnemy(e, dmg, def.element, 150, Math.atan2(e.y - this.py, e.x - this.px), 'poison');
+              this.damageEnemy(
+                e,
+                dmg,
+                def.element,
+                isEarth ? (m.evolved ? 310 : 240) : 150,
+                Math.atan2(e.y - this.py, e.x - this.px),
+                def.statusEffect
+              );
             }
           }
-          this.triggerHeroAttack(m.evolved ? '#c2ff5e' : color, aim);
+          this.triggerHeroAttack(m.evolved ? (isEarth ? '#ffd966' : '#c2ff5e') : color, aim);
           this.audio.playCast('magic');
           break;
         }
@@ -1925,35 +2052,81 @@ export class GameEngine {
       this.spawnBoss(false);
     }
 
-    // Periodic elite champion
+    // Periodic elite champion + escort squad
     this.eliteTimer -= dt;
     if (this.eliteTimer <= 0) {
-      this.eliteTimer = Math.max(12, 24 - wave * 1.4);
+      this.eliteTimer = Math.max(10, 20 - wave * 1.1);
       const a = Math.random() * Math.PI * 2;
       const dist = Math.max(this.viewW, this.viewH) * 0.56 + 60;
-      this.spawnEnemyAt(this.pickEnemyArchetype(Math.max(2, wave)), this.px + Math.cos(a) * dist, this.py + Math.sin(a) * dist, true);
+      const ex = this.px + Math.cos(a) * dist;
+      const ey = this.py + Math.sin(a) * dist;
+      const archId = this.pickEnemyArchetype(Math.max(2, wave));
+      this.spawnEnemyAt(archId, ex, ey, true);
+      const escortCount = 5 + Math.min(4, Math.floor(wave / 2));
+      for (let i = 0; i < escortCount; i++) {
+        const ea = (i / escortCount) * Math.PI * 2;
+        this.spawnEnemyAt(archId, ex + Math.cos(ea) * 68, ey + Math.sin(ea) * 68, false);
+      }
     }
 
-    // Horde pack spawning
+    // Bigger Horde Swarm packing & dual-flank pincer spawns
+    const maxEnemies = Math.min(320, 80 + wave * 34);
     this.spawnTimer -= dt;
-    const maxEnemies = Math.min(180, 38 + wave * 20);
     if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-      const interval = Math.max(0.32, (1.28 - wave * 0.085) / diffMult);
+      const interval = Math.max(0.22, (0.92 - wave * 0.068) / diffMult);
       this.spawnTimer = interval;
-      const packSize = Math.min(10, 2 + Math.floor(wave * 0.85));
+      const packSize = Math.min(22, 6 + Math.floor(wave * 2.1));
       const baseAngle = Math.random() * Math.PI * 2;
       const dist = Math.max(this.viewW, this.viewH) * 0.54 + 55;
       const archId = this.pickEnemyArchetype(wave);
 
       for (let i = 0; i < packSize; i++) {
-        const a = baseAngle + (i - packSize / 2) * 0.14;
+        if (this.enemies.length >= maxEnemies) break;
+        const a = baseAngle + (i - packSize / 2) * 0.11;
         this.spawnEnemyAt(
           archId,
-          this.px + Math.cos(a) * (dist + Math.random() * 65),
-          this.py + Math.sin(a) * (dist + Math.random() * 65),
+          this.px + Math.cos(a) * (dist + Math.random() * 90),
+          this.py + Math.sin(a) * (dist + Math.random() * 90),
           false
         );
       }
+
+      // Starting Wave 2, spawn a second flanking pincer pack simultaneously!
+      if (wave >= 2 && this.enemies.length < maxEnemies) {
+        const flankAngle = baseAngle + Math.PI * (0.65 + Math.random() * 0.7);
+        const flankSize = Math.max(4, Math.floor(packSize * 0.58));
+        const flankArch = this.pickEnemyArchetype(wave);
+        for (let i = 0; i < flankSize; i++) {
+          if (this.enemies.length >= maxEnemies) break;
+          const a = flankAngle + (i - flankSize / 2) * 0.13;
+          this.spawnEnemyAt(
+            flankArch,
+            this.px + Math.cos(a) * (dist + 20 + Math.random() * 85),
+            this.py + Math.sin(a) * (dist + 20 + Math.random() * 85),
+            false
+          );
+        }
+      }
+    }
+
+    // Periodic Horde Surge ring wave!
+    this.hordeSurgeTimer -= dt;
+    if (this.hordeSurgeTimer <= 0 && this.enemies.length < maxEnemies) {
+      this.hordeSurgeTimer = Math.max(20, 30 - wave * 1.0);
+      const surgeCount = Math.min(36, 14 + wave * 2);
+      const dist = Math.max(this.viewW, this.viewH) * 0.55 + 70;
+      const surgeArch = this.pickEnemyArchetype(wave);
+      for (let i = 0; i < surgeCount; i++) {
+        if (this.enemies.length >= maxEnemies) break;
+        const a = (i / surgeCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.1;
+        this.spawnEnemyAt(
+          i % 3 === 0 ? this.pickEnemyArchetype(wave) : surgeArch,
+          this.px + Math.cos(a) * (dist + Math.random() * 60),
+          this.py + Math.sin(a) * (dist + Math.random() * 60),
+          false
+        );
+      }
+      this.showToast(`Horde Surge! ${surgeCount} enemies closing in`);
     }
   }
 
@@ -1992,6 +2165,7 @@ export class GameEngine {
       shock: 0,
       isElite,
       isBoss: false,
+      eliteAttackTimer: isElite ? 4.2 : undefined,
       bossPhase: isElite ? 1 : undefined,
       touchCooldown: 0,
     });
@@ -2016,12 +2190,12 @@ export class GameEngine {
     const maxHp = Math.round((isFinal ? 2600 : 1200) * biomeScale * (1 + wave * 0.14) * dp.hp);
 
     const bossArch: EnemyArchetype = {
-      id: 'boss_' + this.biome.id,
+      id: (isFinal ? 'boss_' : 'rift_') + this.biome.id,
       name: isFinal ? this.biome.bossName : `${ELEMENT_META[this.biome.bossElement].name} Rift Guardian`,
       element: this.biome.bossElement,
       shape: 'boss',
       color: ELEMENT_META[this.biome.bossElement].color,
-      accent: '#ffe078',
+      accent: isFinal ? '#ffe078' : '#a78bfa',
       hp: maxHp,
       speed: (isFinal ? 88 : 80) * dp.speed,
       damage: Math.round(28 * biomeScale * dp.damage),
@@ -2195,22 +2369,57 @@ export class GameEngine {
         }
       }
 
-      // Boss telegraphed radial shock attack (accelerates across Phase II & III)
+      // Boss telegraphed radial shock attack (accelerates across Phase II & III, double slam at Phase II+)
       if (e.isBoss && e.bossAttackTimer !== undefined) {
         const phase = e.bossPhase ?? 1;
         e.bossAttackTimer -= dt;
         if (e.bossAttackTimer <= 0) {
-          e.bossAttackTimer = phase === 3 ? 2.45 : phase === 2 ? 3.0 : 3.6;
+          e.bossAttackTimer = phase === 3 ? 2.4 : phase === 2 ? 2.95 : 3.6;
           this.areas.push({
-            x: this.px + (Math.random() - 0.5) * 60,
-            y: this.py + (Math.random() - 0.5) * 60,
-            radius: phase === 3 ? 122 : 105,
-            maxRadius: phase === 3 ? 122 : 105,
-            life: phase === 3 ? 0.85 : 0.95,
-            maxLife: phase === 3 ? 0.85 : 0.95,
-            color: phase === 3 ? '#ff3344' : '#ff6d4d',
+            x: this.px + (Math.random() - 0.5) * 55,
+            y: this.py + (Math.random() - 0.5) * 55,
+            radius: phase === 3 ? 126 : 108,
+            maxRadius: phase === 3 ? 126 : 108,
+            life: phase === 3 ? 0.85 : 0.98,
+            maxLife: phase === 3 ? 0.85 : 0.98,
+            color: phase === 3 ? '#ff2a4b' : '#ff6d4d',
             kind: 'boss_telegraph',
             damage: e.damage * (phase === 3 ? 1.4 : 1.25),
+            isEnemy: true,
+          });
+          if (phase >= 2) {
+            // Secondary pulsing slam ring around the boss itself for clearer melee dodging
+            this.areas.push({
+              x: e.x,
+              y: e.y,
+              radius: phase === 3 ? 148 : 122,
+              maxRadius: phase === 3 ? 148 : 122,
+              life: phase === 3 ? 0.92 : 1.05,
+              maxLife: phase === 3 ? 0.92 : 1.05,
+              color: '#ff9d3b',
+              kind: 'boss_telegraph',
+              damage: e.damage * 1.1,
+              isEnemy: true,
+            });
+          }
+        }
+      }
+
+      // Elite Commander telegraphed ground shock slam when closing in on the hero
+      if (e.isElite && !e.isBoss && e.eliteAttackTimer !== undefined) {
+        e.eliteAttackTimer -= dt;
+        if (e.eliteAttackTimer <= 0 && dist < 320) {
+          e.eliteAttackTimer = 5.4;
+          this.areas.push({
+            x: this.px + (Math.random() - 0.5) * 32,
+            y: this.py + (Math.random() - 0.5) * 32,
+            radius: 82,
+            maxRadius: 82,
+            life: 1.05,
+            maxLife: 1.05,
+            color: '#ffb84d',
+            kind: 'boss_telegraph',
+            damage: e.damage * 1.15,
             isEnemy: true,
           });
         }
@@ -2366,8 +2575,21 @@ export class GameEngine {
     this.comboTimer = this.comboMaxTimer;
     this.checkComboMilestone();
 
+    // Fill Horde Rage meter on kills (temporarily boosts companion attack speed & drop rates when maxed)
+    if (!this.hordeRageActive) {
+      const rageGain = e.isBoss ? 35 : e.isElite ? 16 : 2.2;
+      this.hordeRage = Math.min(this.hordeRageMax, this.hordeRage + rageGain);
+      if (this.hordeRage >= this.hordeRageMax) {
+        this.activateHordeRage();
+      }
+    }
+
     const killMap = { ...this.save.bestiaryKills };
     killMap[e.archetypeId] = (killMap[e.archetypeId] ?? 0) + 1;
+    if (e.isElite && !e.isBoss) {
+      const eliteKey = `elite_${e.archetypeId}`;
+      killMap[eliteKey] = (killMap[eliteKey] ?? 0) + 1;
+    }
     this.save.bestiaryKills = killMap;
 
     // Burst particles
@@ -2379,7 +2601,38 @@ export class GameEngine {
       this.spawnParticle(e.x, e.y, Math.cos(a) * spd, Math.sin(a) * spd, e.isBoss ? 6 : 3.5, col, 0.45 + Math.random() * 0.25);
     }
 
-    // Loot drops
+    // Loot drops (boosted by Horde Rage!)
+    const rageDropMult = this.hordeRageActive ? 2.0 : 1.0;
+    const diffLuck =
+      (this.difficulty === 'hell'
+        ? 1.55
+        : this.difficulty === 'hard'
+          ? 1.28
+          : this.difficulty === 'medium'
+            ? 1.12
+            : 1.0) * rageDropMult;
+    const rarityLuck =
+      (this.difficulty === 'hell'
+        ? 0.24
+        : this.difficulty === 'hard'
+          ? 0.14
+          : this.difficulty === 'medium'
+            ? 0.06
+            : 0) + (this.hordeRageActive ? 0.1 : 0);
+
+    const stoneColorFor = (t: StoneTier) =>
+      t === 'pure' ? '#d88cff' : t === 'cut' ? '#60c5ff' : '#8ce0b3';
+
+    const pushRareScatter = (item: Omit<PickupEntity, 'vx' | 'vy' | 'magnetized'>, angle?: number, speed = 78) => {
+      const a = angle ?? Math.random() * Math.PI * 2;
+      this.pickups.push({
+        ...item,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed,
+        magnetized: false,
+      });
+    };
+
     if (e.isBoss) {
       this.bossesDefeated += 1;
       this.hitStopTimer = 0.085;
@@ -2395,6 +2648,94 @@ export class GameEngine {
         magnetized: false,
         color: '#f2c14e',
       });
+
+      // Dramatic fountain of real boss loot: Crystals, Stones, Gems & Gear!
+      const cryCount = 3 + Math.floor(Math.random() * 3) + (this.difficulty === 'hell' ? 1 : 0) + (this.hordeRageActive ? 2 : 0);
+      for (let i = 0; i < cryCount; i++) {
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'crystal', value: 1, life: 120, color: '#38bdf8' },
+          (i / cryCount) * Math.PI * 2 + 0.3,
+          92
+        );
+      }
+
+      const stoneCount = this.difficulty === 'hell' ? 2 : 1;
+      for (let i = 0; i < stoneCount; i++) {
+        const tier: StoneTier =
+          this.elapsedTime > 200 || this.difficulty === 'hell'
+            ? Math.random() < 0.55
+              ? 'pure'
+              : 'cut'
+            : Math.random() < 0.7
+              ? 'cut'
+              : 'rough';
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'stone', value: 1, life: 120, color: stoneColorFor(tier), stoneTier: tier },
+          Math.random() * Math.PI * 2,
+          108
+        );
+      }
+
+      const isFinal = this.elapsedTime >= TARGET_RUN_SECONDS;
+      const gemCount = isFinal || this.difficulty === 'hell' ? 2 : 1;
+      for (let i = 0; i < gemCount; i++) {
+        const tier = isFinal
+          ? this.difficulty === 'hell'
+            ? 3
+            : 2
+          : Math.random() < 0.45 + rarityLuck
+            ? 2
+            : 1;
+        const gem = createGem(undefined, tier);
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'gem', value: 1, life: 180, color: GEM_META[gem.type].color, gemItem: gem },
+          (i === 0 ? 0.6 : Math.PI + 0.6),
+          118
+        );
+      }
+
+      const bossGear = createGearItem({ rarity: rollGearRarity(rarityLuck + 0.28), element: this.biome.bossElement });
+      pushRareScatter(
+        {
+          x: e.x,
+          y: e.y,
+          kind: 'gear',
+          value: 1,
+          life: 240,
+          color: RARITY_META[bossGear.rarity].color,
+          gearItem: bossGear,
+        },
+        Math.PI * 0.5,
+        125
+      );
+
+      // Guaranteed duplicate companion spirit drop from Rift Guardians (1x) & Final Sovereigns (2x)
+      const ownedIds = this.save.unlockedCreatures;
+      if (ownedIds.length > 0) {
+        const dupCount = isFinal ? 2 : 1;
+        for (let d = 0; d < dupCount; d++) {
+          const pool =
+            this.companions.length > 0 && Math.random() < 0.65
+              ? this.companions.map((c) => c.id)
+              : ownedIds;
+          const dupId = pool[Math.floor(Math.random() * pool.length)];
+          this.duplicateDropsRun[dupId] = (this.duplicateDropsRun[dupId] ?? 0) + 1;
+        }
+        this.floatingNumbers.push({
+          x: e.x,
+          y: e.y - 44,
+          vx: 0,
+          vy: -38,
+          text: isFinal ? '+2 DUPLICATE SPIRITS!' : '+1 DUPLICATE SPIRIT!',
+          color: '#fde047',
+          life: 1.5,
+          maxLife: 1.5,
+          scale: 1.05,
+          kind: 'advantage',
+          glow: '#fbbf24',
+        });
+      }
+
       for (let i = 0; i < 6; i++) {
         const a = (i * Math.PI * 2) / 6;
         this.pickups.push({
@@ -2409,25 +2750,71 @@ export class GameEngine {
           color: '#78f0ff',
         });
       }
-      if (this.elapsedTime >= TARGET_RUN_SECONDS && !this.enemies.some((o) => o.isBoss)) {
-        // Defer victory briefly so chest pops or go directly after reward
+      if (isFinal && !this.enemies.some((o) => o.isBoss)) {
+        // Auto-collect any uncollected rare ground drops from the Sovereign before ending
+        for (let i = this.pickups.length - 1; i >= 0; i--) {
+          const pk = this.pickups[i];
+          if (pk.kind === 'crystal' || pk.kind === 'stone' || pk.kind === 'gem' || pk.kind === 'gear') {
+            this.collectPickup(pk);
+            this.pickups.splice(i, 1);
+          }
+        }
         this.finishRun(true);
       }
       return;
     }
 
-    if (e.isElite && Math.random() < 0.6) {
-      this.pickups.push({
-        x: e.x,
-        y: e.y,
-        vx: 0,
-        vy: 0,
-        kind: 'chest',
-        value: 1,
-        life: 999,
-        magnetized: false,
-        color: '#f2c14e',
-      });
+    if (e.isElite) {
+      if (Math.random() < 0.5) {
+        this.pickups.push({
+          x: e.x,
+          y: e.y,
+          vx: 0,
+          vy: 0,
+          kind: 'chest',
+          value: 1,
+          life: 999,
+          magnetized: false,
+          color: '#f2c14e',
+        });
+      }
+      // Elite Horde Commander random drops: Crystals, Stones, Gems & Gear!
+      if (Math.random() < Math.min(0.95, 0.58 * diffLuck)) {
+        const qty = Math.random() < 0.35 ? 2 : 1;
+        for (let q = 0; q < qty; q++) {
+          pushRareScatter({ x: e.x, y: e.y, kind: 'crystal', value: 1, life: 90, color: '#38bdf8' }, undefined, 70);
+        }
+      }
+      if (Math.random() < Math.min(0.95, 0.42 * diffLuck)) {
+        const tier: StoneTier =
+          this.difficulty === 'hell' && Math.random() < 0.28
+            ? 'pure'
+            : this.elapsedTime > 90 || this.difficulty === 'hard' || this.difficulty === 'hell'
+              ? 'cut'
+              : 'rough';
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'stone', value: 1, life: 90, color: stoneColorFor(tier), stoneTier: tier },
+          undefined,
+          76
+        );
+      }
+      if (Math.random() < Math.min(0.9, 0.28 * diffLuck)) {
+        const tier = this.elapsedTime > 180 || Math.random() < 0.24 + rarityLuck ? 2 : 1;
+        const gem = createGem(undefined, tier);
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'gem', value: 1, life: 120, color: GEM_META[gem.type].color, gemItem: gem },
+          undefined,
+          82
+        );
+      }
+      if (Math.random() < Math.min(0.8, 0.18 * diffLuck)) {
+        const gear = createGearItem({ rarity: rollGearRarity(rarityLuck + 0.12), element: this.biome.stoneDropBonus });
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'gear', value: 1, life: 160, color: RARITY_META[gear.rarity].color, gearItem: gear },
+          undefined,
+          86
+        );
+      }
     } else {
       const xpColor = e.arch.xpValue >= 30 ? '#f2c14e' : e.arch.xpValue >= 18 ? '#d87df2' : '#6ae8b8';
       this.pickups.push({
@@ -2441,9 +2828,42 @@ export class GameEngine {
         magnetized: false,
         color: xpColor,
       });
+
+      // Regular Monster rare random drops!
+      if (Math.random() < 0.032 * diffLuck) {
+        pushRareScatter({ x: e.x, y: e.y, kind: 'crystal', value: 1, life: 55, color: '#38bdf8' }, undefined, 54);
+      }
+      if (Math.random() < 0.019 * diffLuck) {
+        const tier: StoneTier =
+          (this.elapsedTime > 180 || this.difficulty === 'hard' || this.difficulty === 'hell') && Math.random() < 0.25
+            ? 'cut'
+            : 'rough';
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'stone', value: 1, life: 60, color: stoneColorFor(tier), stoneTier: tier },
+          undefined,
+          56
+        );
+      }
+      if (Math.random() < 0.0085 * diffLuck) {
+        const tier = this.difficulty === 'hell' && Math.random() < 0.15 ? 2 : 1;
+        const gem = createGem(undefined, tier);
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'gem', value: 1, life: 85, color: GEM_META[gem.type].color, gemItem: gem },
+          undefined,
+          62
+        );
+      }
+      if (Math.random() < 0.0032 * diffLuck) {
+        const gear = createGearItem({ rarity: rollGearRarity(rarityLuck), element: this.biome.stoneDropBonus });
+        pushRareScatter(
+          { x: e.x, y: e.y, kind: 'gear', value: 1, life: 110, color: RARITY_META[gear.rarity].color, gearItem: gear },
+          undefined,
+          66
+        );
+      }
     }
 
-    if (Math.random() < 0.28) {
+    if (Math.random() < (this.hordeRageActive ? 0.52 : 0.28)) {
       this.pickups.push({
         x: e.x + 8,
         y: e.y - 4,
@@ -2633,7 +3053,7 @@ export class GameEngine {
       const dy = this.py - pk.y;
       const dist = Math.hypot(dx, dy) || 1;
 
-      if (pk.kind !== 'chest' && (pk.magnetized || dist < magnetRange)) {
+      if (pk.kind !== 'chest' && pk.kind !== 'gear' && (pk.magnetized || dist < magnetRange)) {
         pk.magnetized = true;
         const speed = 420 + (1 - Math.min(1, dist / 300)) * 240;
         pk.vx = (dx / dist) * speed;
@@ -2648,12 +3068,17 @@ export class GameEngine {
 
       // Keep un-magnetized ground loot & treasure chests outside solid walls/buildings
       if (!pk.magnetized) {
-        const pkCol = this.world3d.resolveWorldCollision(pk.x, pk.y, pk.kind === 'chest' ? 16 : 8, this.colOut);
+        const pkCol = this.world3d.resolveWorldCollision(
+          pk.x,
+          pk.y,
+          pk.kind === 'chest' || pk.kind === 'gear' ? 16 : 8,
+          this.colOut
+        );
         pk.x = pkCol.x;
         pk.y = pkCol.y;
       }
 
-      if (dist < (pk.kind === 'chest' ? 30 : 22)) {
+      if (dist < (pk.kind === 'chest' || pk.kind === 'gear' ? 30 : 22)) {
         this.collectPickup(pk);
         this.pickups.splice(i, 1);
       }
@@ -2670,6 +3095,77 @@ export class GameEngine {
     } else if (pk.kind === 'gold') {
       this.essenceRun += pk.value;
       this.audio.playXpPickup();
+    } else if (pk.kind === 'crystal') {
+      this.crystalsRun += pk.value;
+      this.audio.playXpPickup();
+      this.pushFloating({
+        x: this.px + (Math.random() - 0.5) * 14,
+        y: this.py - 30,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -20,
+        text: `+${pk.value} Crystal`,
+        color: '#38bdf8',
+        life: 0.95,
+        maxLife: 0.95,
+        scale: 1.05,
+        kind: 'heal',
+        glow: 'rgba(56, 189, 248, 0.55)',
+      });
+    } else if (pk.kind === 'stone' && pk.stoneTier) {
+      this.stonesRun[pk.stoneTier] += pk.value;
+      this.audio.playLevelUp();
+      const label = pk.stoneTier === 'pure' ? 'Pure Stone' : pk.stoneTier === 'cut' ? 'Cut Stone' : 'Rough Stone';
+      this.pushFloating({
+        x: this.px + (Math.random() - 0.5) * 14,
+        y: this.py - 32,
+        vx: (Math.random() - 0.5) * 16,
+        vy: -22,
+        text: `+${pk.value} ${label}`,
+        color: pk.color,
+        life: 1.15,
+        maxLife: 1.15,
+        scale: 1.12,
+        kind: 'heal',
+        glow: `${pk.color}88`,
+      });
+      this.showToast(`Found ${label}`);
+    } else if (pk.kind === 'gem' && pk.gemItem) {
+      this.gemsFoundRun.push(pk.gemItem);
+      this.audio.playChest();
+      const meta = GEM_META[pk.gemItem.type];
+      const gemLabel = `${meta.name} ${getRomanTier(pk.gemItem.tier)}`;
+      this.pushFloating({
+        x: this.px + (Math.random() - 0.5) * 14,
+        y: this.py - 36,
+        vx: (Math.random() - 0.5) * 14,
+        vy: -24,
+        text: gemLabel,
+        color: meta.color,
+        life: 1.4,
+        maxLife: 1.4,
+        scale: 1.2,
+        kind: 'crit',
+        glow: meta.glow,
+      });
+      this.showToast(`Gem Drop: ${gemLabel}`);
+    } else if (pk.kind === 'gear' && pk.gearItem) {
+      this.gearFoundRun.push(pk.gearItem);
+      this.audio.playChest();
+      const rarity = RARITY_META[pk.gearItem.rarity];
+      this.pushFloating({
+        x: this.px + (Math.random() - 0.5) * 14,
+        y: this.py - 38,
+        vx: (Math.random() - 0.5) * 12,
+        vy: -26,
+        text: pk.gearItem.name,
+        color: rarity.color,
+        life: 1.55,
+        maxLife: 1.55,
+        scale: 1.22,
+        kind: 'crit',
+        glow: `${rarity.color}88`,
+      });
+      this.showToast(`${pk.gearItem.rarity} Drop: ${pk.gearItem.name}`);
     } else if (pk.kind === 'berry') {
       this.hp = Math.min(this.maxHp, this.hp + pk.value);
       this.pushFloating({
@@ -2688,9 +3184,17 @@ export class GameEngine {
       this.audio.playLevelUp();
     } else if (pk.kind === 'magnet') {
       for (const other of this.pickups) {
-        if (other.kind === 'xp' || other.kind === 'gold') other.magnetized = true;
+        if (
+          other.kind === 'xp' ||
+          other.kind === 'gold' ||
+          other.kind === 'crystal' ||
+          other.kind === 'stone' ||
+          other.kind === 'gem'
+        ) {
+          other.magnetized = true;
+        }
       }
-      this.showToast('Spirit Magnet pulled all motes');
+      this.showToast('Spirit Magnet pulled all motes & loot');
       this.audio.playLevelUp();
     } else if (pk.kind === 'chest') {
       this.openChestReward();
@@ -2724,13 +3228,6 @@ export class GameEngine {
     }
 
     const choices = this.rollUpgradeChoices(3);
-    if (this.save.settings.autoPick && choices.length > 0) {
-      this.levelUpChoices = choices;
-      this.selectUpgrade(choices[0].uid);
-      this.showToast(`Auto-picked ${choices[0].name}`);
-      return;
-    }
-
     this.levelUpChoices = choices;
     this.mode = 'LEVEL_UP';
     this.emitSnapshot(true);
@@ -2939,10 +3436,11 @@ export class GameEngine {
       this.gemsFoundRun.push(gemDrop);
     }
 
-    // Chance to discover a wild forest creature OR rare shiny variant!
+    // Chance to discover a new wild companion, shiny variant, OR duplicate spirit drop for leveling!
     let discoveredCreature: { id: string; shiny: boolean } | undefined;
+    let duplicateCreature: { id: string; shiny: boolean; count: number; xpValue: number } | undefined;
     const locked = CREATURES.filter((c) => !this.save.unlockedCreatures.includes(c.id));
-    if (locked.length > 0 && Math.random() < 0.48) {
+    if (locked.length > 0 && Math.random() < 0.36) {
       const pick = locked[Math.floor(Math.random() * locked.length)];
       const shiny = Math.random() < 0.08;
       discoveredCreature = { id: pick.id, shiny };
@@ -2956,12 +3454,30 @@ export class GameEngine {
       }
     }
 
+    if (!discoveredCreature && this.save.unlockedCreatures.length > 0 && Math.random() < 0.58) {
+      const pool =
+        this.companions.length > 0 && Math.random() < 0.6
+          ? this.companions.map((c) => c.id)
+          : this.save.unlockedCreatures;
+      const pickId = pool[Math.floor(Math.random() * pool.length)];
+      const isShinyOwned = this.save.shinyCreatures.includes(pickId);
+      const count = this.elapsedTime > 200 && Math.random() < 0.3 ? 2 : 1;
+      this.duplicateDropsRun[pickId] = (this.duplicateDropsRun[pickId] ?? 0) + count;
+      duplicateCreature = {
+        id: pickId,
+        shiny: isShinyOwned,
+        count,
+        xpValue: getCompanionDuplicateXpValue(pickId, pickId, isShinyOwned).xp * count,
+      };
+    }
+
     this.chestReward = {
       gold,
       crystals,
       stones: [{ tier: stoneTier, element: this.biome.stoneDropBonus, amount: stoneAmount }],
       bonusUpgrade,
       discoveredCreature,
+      duplicateCreature,
       gearDrop,
       gemDrop,
     };
@@ -3028,6 +3544,15 @@ export class GameEngine {
       discoveredRelics.add(r.id);
     }
 
+    const nextDuplicates: Record<string, number> = { ...(refreshed.companionDuplicates ?? {}) };
+    const duplicateDropsSummary: { id: string; count: number }[] = [];
+    for (const [cid, count] of Object.entries(this.duplicateDropsRun)) {
+      if (count > 0) {
+        nextDuplicates[cid] = (nextDuplicates[cid] ?? 0) + count;
+        duplicateDropsSummary.push({ id: cid, count });
+      }
+    }
+
     this.save = {
       ...refreshed,
       essence: refreshed.essence + totalEssence,
@@ -3049,6 +3574,7 @@ export class GameEngine {
       },
       gearBag: [...(refreshed.gearBag ?? []), ...this.gearFoundRun],
       gemBag: [...(refreshed.gemBag ?? []), ...this.gemsFoundRun],
+      companionDuplicates: nextDuplicates,
       dailyBounties: updatedBounties,
       unlockedCreatures: Array.from(unlockedCreatures),
       shinyCreatures: Array.from(shinyCreatures),
@@ -3074,6 +3600,7 @@ export class GameEngine {
       stonesEarned,
       newRecord,
       newCreatures: this.newCreaturesRun,
+      duplicateDrops: duplicateDropsSummary,
       gearFound: this.gearFoundRun,
       gemsFound: this.gemsFoundRun,
     };
@@ -3196,6 +3723,66 @@ export class GameEngine {
     this.toastTimer = 2.6;
   }
 
+  private activateHordeRage() {
+    this.hordeRage = this.hordeRageMax;
+    this.hordeRageActive = true;
+    this.hordeRageTimer = this.hordeRageDuration;
+    this.hordeRageCount += 1;
+    this.shake(0.32, 8);
+    this.audio.playBossHorn();
+    this.areas.push({
+      x: this.px,
+      y: this.py,
+      radius: 24,
+      maxRadius: 210,
+      life: 0.52,
+      maxLife: 0.52,
+      color: '#ff5722',
+      kind: 'ring',
+    });
+    for (const c of this.companions) {
+      this.areas.push({
+        x: c.x,
+        y: c.y,
+        radius: 12,
+        maxRadius: 96,
+        life: 0.42,
+        maxLife: 0.42,
+        color: '#ffe066',
+        kind: 'ring',
+      });
+    }
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const spd = 90 + Math.random() * 140;
+      this.spawnParticle(
+        this.px,
+        this.py,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd,
+        4.5,
+        i % 2 === 0 ? '#ff5722' : '#ffe066',
+        0.55
+      );
+    }
+    this.floatingNumbers.push({
+      x: this.px,
+      y: this.py - 32,
+      vx: 0,
+      vy: -54,
+      text: 'HORDE RAGE!',
+      color: '#ffe066',
+      life: 1.5,
+      maxLife: 1.5,
+      scale: 1.38,
+      kind: 'crit',
+      tag: '2× PET SPD · 2× DROPS',
+      glow: 'rgba(255, 87, 34, 0.72)',
+    });
+    this.showToast('HORDE RAGE! 2× Companion Attack Speed & 2× Drop Rates');
+    this.emitSnapshot(true);
+  }
+
   private triggerWarning(info: Omit<EncounterWarning, 'id'>, duration = 3.4) {
     this.warning = { ...info, id: this.nextWarningId++ };
     this.warningTimer = duration;
@@ -3250,8 +3837,13 @@ export class GameEngine {
       levelUpChoices: this.levelUpChoices,
       chestReward: this.chestReward,
       runSummary: this.runSummary,
+      hordeRage: this.hordeRage,
+      hordeRageMax: this.hordeRageMax,
+      hordeRageActive: this.hordeRageActive,
+      hordeRageTimer: this.hordeRageTimer,
+      hordeRageDuration: this.hordeRageDuration,
+      hordeRageCount: this.hordeRageCount,
       toastMessage: this.toastMessage,
-      autoPick: this.save.settings.autoPick,
       autoAim: this.save.settings.autoAim,
       muted: this.save.settings.muted,
       miniMode: this.miniMode,
@@ -3265,24 +3857,6 @@ export class GameEngine {
   private render() {
     const shakeMag = this.shakeTime > 0 ? this.shakeStrength * Math.min(1, this.shakeTime * 5) : 0;
 
-    // Build orbiting Bastion shields array for 3D rendering
-    const shields: { x: number; y: number; angle: number; evolved: boolean }[] = [];
-    const bastion = this.moves.find((m) => m.id === 'bastion_ring');
-    if (bastion) {
-      const def = getMoveById('bastion_ring');
-      const count = def.baseCount + Math.floor(bastion.level / 2) + (bastion.evolved ? 2 : 0);
-      const radius = def.baseRange + bastion.level * 8 + (bastion.evolved ? 22 : 0);
-      for (let i = 0; i < count; i++) {
-        const a = this.orbitAngle + (i * Math.PI * 2) / count;
-        shields.push({
-          x: this.px + Math.cos(a) * radius,
-          y: this.py + Math.sin(a) * radius,
-          angle: a,
-          evolved: bastion.evolved,
-        });
-      }
-    }
-
     this.world3d.render({
       titleMode: this.mode === 'TITLE_MENU',
       elapsedTime: this.elapsedTime,
@@ -3291,6 +3865,9 @@ export class GameEngine {
       biome: this.biome,
       forgeLevel: this.save.forgeLevel,
       forgeElement: this.save.forgeElement,
+      heroVisualMods: computeHeroVisualMods(this.save, this.hordeRageActive, this.heroOverchargeTimer > 0),
+      hordeRageActive: this.hordeRageActive,
+      overchargeActive: this.heroOverchargeTimer > 0,
       px: this.px,
       py: this.py,
       pvx: this.pvx,
@@ -3311,6 +3888,11 @@ export class GameEngine {
         y: c.y,
         facing: c.facing,
         facingAngle: c.facingAngle,
+        attackPulse: Math.min(1, c.attackPulse),
+        joyPulse: Math.min(1, c.joyPulse),
+        rageActive: this.hordeRageActive,
+        chargeRatio: (c.castCount % (c.level >= 7 ? 2 : 3)) / (c.level >= 7 ? 2 : 3),
+        level: c.level,
       })),
       projectiles: this.projectiles,
       areas: this.areas,
@@ -3323,7 +3905,6 @@ export class GameEngine {
       })),
       particles: this.particles,
       floatingNumbers: this.save.settings.showDamageNumbers ? this.floatingNumbers : [],
-      shields,
     });
   }
 

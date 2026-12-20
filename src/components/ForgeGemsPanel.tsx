@@ -16,14 +16,12 @@ import {
   GEM_MAX_TIER,
   GEM_META,
   canFuseGems,
-  createGearItem,
   createGem,
   formatGearStats,
   formatGemBonus,
   getGearEffectiveStats,
   getGearUpgradeCost,
   getRomanTier,
-  rollGearRarity,
 } from '../game/gearSystem';
 import type { ElementType, GearItem, GemItem, GemType, PersistentSave } from '../game/types';
 import { ElementIcon } from './CreaturePortrait';
@@ -50,9 +48,6 @@ const ALL_ELEMENTS: ElementType[] = [
   'poison',
   'steel',
 ];
-
-const CRAFT_GEM_COST = { essence: 60, crystals: 3 };
-const CRAFT_GEAR_COST = { essence: 120, crystals: 6 };
 
 export function ForgeGemsPanel({ save, onUpdateSave, initialGearUid }: ForgeGemsPanelProps) {
   const [subTab, setSubTab] = useState<ForgeSubTab>('upgrade');
@@ -181,32 +176,6 @@ export function ForgeGemsPanel({ save, onUpdateSave, initialGearUid }: ForgeGems
     flash(`Fused 3× ${GEM_META[type].name} ${getRomanTier(tier)} into ${GEM_META[type].name} ${getRomanTier(tier + 1)}`);
   };
 
-  const handleCraftGem = () => {
-    if (save.essence < CRAFT_GEM_COST.essence || save.crystals < CRAFT_GEM_COST.crystals) return;
-    const gem = createGem(undefined, Math.random() < 0.22 ? 2 : 1);
-    onUpdateSave((prev) => ({
-      ...prev,
-      essence: prev.essence - CRAFT_GEM_COST.essence,
-      crystals: prev.crystals - CRAFT_GEM_COST.crystals,
-      gemBag: [...prev.gemBag, gem],
-    }));
-    flash(`Forged ${GEM_META[gem.type].name} ${getRomanTier(gem.tier)} (${formatGemBonus(gem)})`);
-  };
-
-  const handleCraftGear = () => {
-    if (save.essence < CRAFT_GEAR_COST.essence || save.crystals < CRAFT_GEAR_COST.crystals) return;
-    const rarity = rollGearRarity(0.2);
-    const item = createGearItem({ rarity });
-    onUpdateSave((prev) => ({
-      ...prev,
-      essence: prev.essence - CRAFT_GEAR_COST.essence,
-      crystals: prev.crystals - CRAFT_GEAR_COST.crystals,
-      gearBag: [...prev.gearBag, item],
-    }));
-    setSelectedGearUid(item.uid);
-    flash(`Crafted ${item.rarity} ${item.name} (${GEAR_SLOT_META[item.slot].label})`);
-  };
-
   const renderGearPicker = () => (
     <div className="space-y-2 max-h-[380px] overflow-y-auto lumanto-scroll pr-1">
       {save.gearBag.map((item) => {
@@ -295,7 +264,7 @@ export function ForgeGemsPanel({ save, onUpdateSave, initialGearUid }: ForgeGems
           {[
             { id: 'upgrade' as ForgeSubTab, label: 'Gear Upgrade', icon: Hammer },
             { id: 'sockets' as ForgeSubTab, label: 'Gem Sockets', icon: Gem },
-            { id: 'craft' as ForgeSubTab, label: 'Fuse & Craft', icon: Sparkles },
+            { id: 'craft' as ForgeSubTab, label: 'Fuse & Drops', icon: Sparkles },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -329,8 +298,8 @@ export function ForgeGemsPanel({ save, onUpdateSave, initialGearUid }: ForgeGems
             <div className="lg:col-span-5">
               <div className="text-xs font-semibold text-[#d9c9a3] mb-2">Select Gear to Upgrade</div>
               {save.gearBag.length === 0 ? (
-                <div className="lumanto-card rounded-xl p-5 text-xs text-[#9c9482]">
-                  No gear pieces available. Craft one in Fuse & Craft or claim Daily Bounties.
+                <div className="lumanto-card rounded-xl p-5 text-xs text-slate-400">
+                  No gear pieces available yet. Hunt monsters, elites, and bosses to find random gear drops and open treasure chests.
                 </div>
               ) : (
                 renderGearPicker()
@@ -589,8 +558,8 @@ export function ForgeGemsPanel({ save, onUpdateSave, initialGearUid }: ForgeGems
                   </div>
 
                   {save.gemBag.length === 0 ? (
-                    <div className="rounded-xl p-4 bg-[#0b1512]/70 border border-white/10 text-xs text-[#9c9482] text-center">
-                      No loose gems in your bag. Forge one in Fuse & Craft or claim Daily Bounties.
+                    <div className="rounded-xl p-4 bg-black/35 border border-white/10 text-xs text-slate-400 text-center">
+                      No loose gems in your bag. Gems drop randomly from monsters, elite commanders, bosses, and treasure chests during runs.
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto lumanto-scroll pr-1">
@@ -646,46 +615,47 @@ export function ForgeGemsPanel({ save, onUpdateSave, initialGearUid }: ForgeGems
       {/* Sub-Tab 3: Fuse & Craft */}
       {subTab === 'craft' && (
         <div className="space-y-5">
-          {/* Quick Crafting Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="lumanto-card rounded-2xl p-5 flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#c27dff] flex items-center gap-1.5">
-                  <Gem className="w-3.5 h-3.5" />
-                  <span>Gem Cutting</span>
-                </div>
-                <h3 className="font-display text-lg font-bold text-[#f8ecd2] mt-0.5">Forge Random Gem</h3>
-                <p className="text-xs text-[#bfb59f] mt-0.5">
-                  Creates a Tier I gem (chance for Tier II) and stores it in your bag.
+          {/* Field Drop Loot Table (Gems, Gear, Crystals & Stones are earned in combat) */}
+          <div className="lumanto-card rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white">Battlefield Drop Sources</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Gems, Gear, Crystals, and Enhancement Stones drop physically on the field from defeated foes. Higher difficulties boost drop odds and rarity.
                 </p>
               </div>
-              <button
-                onClick={handleCraftGem}
-                disabled={save.essence < CRAFT_GEM_COST.essence || save.crystals < CRAFT_GEM_COST.crystals}
-                className="lumanto-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold font-mono-nums shrink-0 cursor-pointer"
-              >
-                {CRAFT_GEM_COST.essence} Ess · {CRAFT_GEM_COST.crystals} Cry
-              </button>
+              <span className="text-[11px] font-mono-nums text-[#fbbf24]">
+                Hard +28% Luck · Hell +55% Luck
+              </span>
             </div>
-
-            <div className="lumanto-card rounded-2xl p-5 flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#f0c46c] flex items-center gap-1.5">
-                  <Hammer className="w-3.5 h-3.5" />
-                  <span>Masterwork Anvil</span>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-lg p-3.5 bg-white/[0.03] border border-white/[0.08] space-y-2">
+                <div className="font-display text-sm font-bold text-slate-200">Monsters</div>
+                <div className="space-y-1 font-mono-nums text-[11px] text-slate-400">
+                  <div className="flex justify-between"><span>Crystals</span><span className="text-[#38bdf8]">3.2%</span></div>
+                  <div className="flex justify-between"><span>Rough / Cut Stone</span><span className="text-[#6ee7b7]">1.9%</span></div>
+                  <div className="flex justify-between"><span>Gem (Tier I–II)</span><span className="text-[#d8b4fe]">0.85%</span></div>
+                  <div className="flex justify-between"><span>Gear Relic</span><span className="text-[#fbbf24]">0.32%</span></div>
                 </div>
-                <h3 className="font-display text-lg font-bold text-[#f8ecd2] mt-0.5">Craft Gear Piece</h3>
-                <p className="text-xs text-[#bfb59f] mt-0.5">
-                  Forges a random slot with boosted odds for Rare, Epic, or Ancestral rarity.
-                </p>
               </div>
-              <button
-                onClick={handleCraftGear}
-                disabled={save.essence < CRAFT_GEAR_COST.essence || save.crystals < CRAFT_GEAR_COST.crystals}
-                className="lumanto-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold font-mono-nums shrink-0 cursor-pointer"
-              >
-                {CRAFT_GEAR_COST.essence} Ess · {CRAFT_GEAR_COST.crystals} Cry
-              </button>
+              <div className="rounded-lg p-3.5 bg-white/[0.03] border border-[#fbbf24]/25 space-y-2">
+                <div className="font-display text-sm font-bold text-[#fbbf24]">Elites & Commanders</div>
+                <div className="space-y-1 font-mono-nums text-[11px] text-slate-300">
+                  <div className="flex justify-between"><span>1–2 Crystals</span><span className="text-[#38bdf8]">58%</span></div>
+                  <div className="flex justify-between"><span>Cut / Pure Stone</span><span className="text-[#6ee7b7]">42%</span></div>
+                  <div className="flex justify-between"><span>Gem (Tier I–II)</span><span className="text-[#d8b4fe]">28%</span></div>
+                  <div className="flex justify-between"><span>Gear Relic + Chest</span><span className="text-[#fbbf24]">18% / 50%</span></div>
+                </div>
+              </div>
+              <div className="rounded-lg p-3.5 bg-red-950/20 border border-red-400/30 space-y-2">
+                <div className="font-display text-sm font-bold text-red-300">Bosses & Sovereigns</div>
+                <div className="space-y-1 font-mono-nums text-[11px] text-slate-200">
+                  <div className="flex justify-between"><span>Crystal Fountain</span><span className="text-[#38bdf8]">3–6 Guaranteed</span></div>
+                  <div className="flex justify-between"><span>Cut / Pure Stones</span><span className="text-[#6ee7b7]">1–2 Guaranteed</span></div>
+                  <div className="flex justify-between"><span>Gems (Tier II–III)</span><span className="text-[#d8b4fe]">1–2 Guaranteed</span></div>
+                  <div className="flex justify-between"><span>High-Rarity Gear</span><span className="text-[#fbbf24]">1 Guaranteed</span></div>
+                </div>
+              </div>
             </div>
           </div>
 

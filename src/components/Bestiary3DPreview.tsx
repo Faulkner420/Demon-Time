@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RotateCw, Swords, RefreshCw, Lock, Crown } from 'lucide-react';
+import { RotateCw, Swords, RefreshCw, Lock, Crown, ShieldAlert, Zap } from 'lucide-react';
 import type { BestiaryEntry } from '../game/bestiary';
 import { ENEMY_ARCHETYPES } from '../game/data';
 import { createEnemyModel, type EnemyModelRig } from '../game/models3d';
@@ -37,8 +37,21 @@ function detectSoftwareGl(): boolean {
 }
 
 function buildArchetypeForEntry(entry: BestiaryEntry): EnemyArchetype {
-  const existing = ENEMY_ARCHETYPES[entry.id];
-  if (existing && !entry.isBoss) return existing;
+  const baseId = entry.baseArchetypeId ?? entry.id;
+  const existing = ENEMY_ARCHETYPES[baseId];
+  if (existing && !entry.isBoss) {
+    if (!entry.isElite) return existing;
+    return {
+      ...existing,
+      id: entry.id,
+      name: entry.name,
+      accent: entry.accent,
+      hp: entry.hp,
+      damage: entry.damage,
+      speed: entry.speed,
+      radius: Math.round(existing.radius * 1.28),
+    };
+  }
   return {
     id: entry.id,
     name: entry.name,
@@ -49,10 +62,10 @@ function buildArchetypeForEntry(entry: BestiaryEntry): EnemyArchetype {
     hp: entry.hp,
     speed: entry.speed,
     damage: entry.damage,
-    radius: entry.isBoss ? 48 : 22,
-    xpValue: entry.isBoss ? 240 : 18,
-    goldValue: entry.isBoss ? 180 : 10,
-    scoreValue: entry.isBoss ? 1000 : 100,
+    radius: entry.isBoss ? 48 : entry.isElite ? 28 : 22,
+    xpValue: entry.isBoss ? 240 : entry.isElite ? 54 : 18,
+    goldValue: entry.isBoss ? 180 : entry.isElite ? 30 : 10,
+    scoreValue: entry.isBoss ? 1000 : entry.isElite ? 300 : 100,
   };
 }
 
@@ -454,7 +467,8 @@ export function Bestiary3DPreview({ entry, discovered }: Bestiary3DPreviewProps)
       silhouetteMats = [];
 
       const arch = buildArchetypeForEntry(nextEntry);
-      const rig = createEnemyModel(arch, nextEntry.isBoss, nextEntry.isBoss);
+      const isEliteRig = Boolean(nextEntry.isElite || nextEntry.isBoss);
+      const rig = createEnemyModel(arch, isEliteRig, nextEntry.isBoss);
       activeRig = rig;
       activeDiscovered = nextDiscovered;
       activeAccentHex = nextEntry.accent;
@@ -466,7 +480,17 @@ export function Bestiary3DPreview({ entry, discovered }: Bestiary3DPreviewProps)
       _box.setFromObject(rig.root);
       _box.getSize(_size);
       const rawMax = Math.max(_size.x, _size.y, _size.z, 0.5);
-      const targetHeight = nextEntry.isBoss ? 2.55 : nextEntry.shape === 'slime' ? 1.15 : 1.9;
+      const targetHeight = nextEntry.isRiftGuardian
+        ? 2.3
+        : nextEntry.isBoss
+          ? 2.55
+          : nextEntry.isElite
+            ? nextEntry.shape === 'slime'
+              ? 1.4
+              : 2.15
+            : nextEntry.shape === 'slime'
+              ? 1.15
+              : 1.9;
       baseModelScale = targetHeight / rawMax;
       rig.root.scale.setScalar(baseModelScale);
       rig.root.updateMatrixWorld(true);
@@ -500,14 +524,32 @@ export function Bestiary3DPreview({ entry, discovered }: Bestiary3DPreviewProps)
         moteMat.color.setHex(0x6c9c95);
         scene.background = new THREE.Color(0x070e0c);
       } else {
-        _accentColor.set(nextEntry.color);
-        rimLight.color.copy(_accentColor);
-        rimLight.intensity = nextEntry.isBoss ? 3.8 : 2.8;
-        runeMat.color.set(nextEntry.accent);
-        runeMat.opacity = nextEntry.isBoss ? 0.62 : 0.42;
-        moteMat.color.set(nextEntry.accent);
-        moteMat.opacity = nextEntry.isBoss ? 0.85 : 0.55;
-        shockMat.color.set(nextEntry.accent);
+        if (nextEntry.isRiftGuardian) {
+          rimLight.color.setHex(0xa78bfa);
+          rimLight.intensity = 3.85;
+          runeMat.color.setHex(0x8b5cf6);
+          runeMat.opacity = 0.68;
+          moteMat.color.setHex(0xc4b5fd);
+          moteMat.opacity = 0.88;
+          shockMat.color.setHex(0xa78bfa);
+        } else if (nextEntry.isElite) {
+          rimLight.color.setHex(0xffb84d);
+          rimLight.intensity = 3.45;
+          runeMat.color.setHex(0xffc95e);
+          runeMat.opacity = 0.56;
+          moteMat.color.setHex(0xffd966);
+          moteMat.opacity = 0.75;
+          shockMat.color.set(nextEntry.accent);
+        } else {
+          _accentColor.set(nextEntry.color);
+          rimLight.color.copy(_accentColor);
+          rimLight.intensity = nextEntry.isBoss ? 3.8 : 2.8;
+          runeMat.color.set(nextEntry.accent);
+          runeMat.opacity = nextEntry.isBoss ? 0.62 : 0.42;
+          moteMat.color.set(nextEntry.accent);
+          moteMat.opacity = nextEntry.isBoss ? 0.85 : 0.55;
+          shockMat.color.set(nextEntry.accent);
+        }
         scene.background = new THREE.Color(0x091310);
       }
 
@@ -861,7 +903,13 @@ export function Bestiary3DPreview({ entry, discovered }: Bestiary3DPreviewProps)
             color: discovered ? entry.accent : '#9ea8a1',
           }}
         >
-          {entry.isBoss && <Crown className="w-3 h-3" />}
+          {entry.isRiftGuardian ? (
+            <Zap className="w-3 h-3" />
+          ) : entry.isBoss ? (
+            <Crown className="w-3 h-3" />
+          ) : entry.isElite ? (
+            <ShieldAlert className="w-3 h-3" />
+          ) : null}
           <span>{discovered ? entry.rank : 'Shrouded'}</span>
         </span>
       </div>

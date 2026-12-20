@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { ELEMENT_META } from './data';
-import type { ElementType, HeroDefinition, HeroId } from './types';
+import { ELEMENT_META, RARITY_META } from './data';
+import type { HeroVisualMods } from './gearSystem';
+import type { ElementType, GearRarity, HeroDefinition, HeroId } from './types';
 
 // Shared texture cache so procedural 512px maps are built once per hero style
 const texCache = new Map<string, THREE.CanvasTexture>();
@@ -420,12 +421,92 @@ function buildDetailedWeapon(
   goldMat: THREE.MeshPhysicalMaterial,
   steelMat: THREE.MeshPhysicalMaterial,
   darkIronMat: THREE.MeshStandardMaterial,
-  crystalMat: THREE.MeshPhysicalMaterial
-): { right: THREE.Group; left: THREE.Group; rightMuzzle: THREE.Object3D; leftMuzzle: THREE.Object3D } {
+  crystalMat: THREE.MeshPhysicalMaterial,
+  visualMods?: HeroVisualMods
+): {
+  right: THREE.Group;
+  left: THREE.Group;
+  rightMuzzle: THREE.Object3D;
+  leftMuzzle: THREE.Object3D;
+  weaponAuraMaterials: THREE.MeshBasicMaterial[];
+  shieldAuraMaterials: THREE.MeshBasicMaterial[];
+  shieldPlateMaterials: THREE.MeshStandardMaterial[];
+  overchargeOrbitGroups: THREE.Group[];
+  rarityColor: THREE.Color;
+  gemColor: THREE.Color;
+  rarityTierLevel: number;
+} {
   const right = new THREE.Group();
   const left = new THREE.Group();
   const rightMuzzle = new THREE.Object3D();
   const leftMuzzle = new THREE.Object3D();
+  const weaponAuraMaterials: THREE.MeshBasicMaterial[] = [];
+  const shieldAuraMaterials: THREE.MeshBasicMaterial[] = [];
+  const shieldPlateMaterials: THREE.MeshStandardMaterial[] = [];
+  const overchargeOrbitGroups: THREE.Group[] = [];
+
+  const wRarity = visualMods?.weaponRarity;
+  const sRarity = visualMods?.shieldRarity ?? wRarity;
+  const rarityTierLevel =
+    wRarity === 'Ancestral' ? 4 : wRarity === 'Epic' ? 3 : wRarity === 'Rare' ? 2 : wRarity === 'Uncommon' ? 1 : 0;
+  const shieldTierLevel =
+    sRarity === 'Ancestral' ? 4 : sRarity === 'Epic' ? 3 : sRarity === 'Rare' ? 2 : sRarity === 'Uncommon' ? 1 : 0;
+
+  const baseRarityHex = wRarity && wRarity !== 'Common' ? RARITY_META[wRarity].color : ELEMENT_META[hero.primaryElement].color;
+  const shieldRarityHex = sRarity && sRarity !== 'Common' ? RARITY_META[sRarity].color : baseRarityHex;
+  const rarityColor = new THREE.Color(baseRarityHex);
+  const gemHex = visualMods?.gemColor ?? baseRarityHex;
+  const gemColor = new THREE.Color(gemHex);
+  const socketColors =
+    visualMods?.weaponGemColors && visualMods.weaponGemColors.length > 0
+      ? visualMods.weaponGemColors
+      : visualMods?.gemColor
+        ? [visualMods.gemColor]
+        : [];
+  const gemScaleBoost = 1 + Math.max(0, (visualMods?.gemTier ?? 1) - 1) * 0.08;
+
+  const makeAuraMat = (hex: string, baseOpacity: number, isShield = false) => {
+    const mat = new THREE.MeshBasicMaterial({
+      color: hex,
+      transparent: true,
+      opacity: baseOpacity,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    if (isShield) shieldAuraMaterials.push(mat);
+    else weaponAuraMaterials.push(mat);
+    return mat;
+  };
+
+  const makeSocketGemMat = (hex: string) =>
+    new THREE.MeshPhysicalMaterial({
+      color: hex,
+      emissive: hex,
+      emissiveIntensity: 1.55,
+      roughness: 0.08,
+      metalness: 0.15,
+      clearcoat: 1.0,
+    });
+
+  const makeOrbitShards = (radius: number, yPos: number, hex: string) => {
+    const grp = new THREE.Group();
+    grp.position.y = yPos;
+    const shardMat = makeAuraMat(hex, 0);
+    const ringGeo = new THREE.TorusGeometry(radius, 0.012, 8, 28);
+    ringGeo.rotateX(Math.PI / 2);
+    const ring = new THREE.Mesh(ringGeo, shardMat);
+    grp.add(ring);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), shardMat);
+      shard.position.set(Math.cos(a) * radius, Math.sin(a * 2) * 0.04, Math.sin(a) * radius);
+      grp.add(shard);
+    }
+    grp.visible = false;
+    overchargeOrbitGroups.push(grp);
+    return grp;
+  };
 
   const makeGothicMace = () => {
     const g = new THREE.Group();
@@ -439,24 +520,43 @@ function buildDetailedWeapon(
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.012, 8, 14), goldMat);
     collar.rotation.x = Math.PI / 2;
     collar.position.y = 0.14;
-    // Ornate 4-flanged wrought-iron head with glowing crystal core
+
+    // Rarity-tinted flanged steel head blades + glowing energy aura shell
+    const headAura = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.175, 0.165, 0.34, 8),
+      makeAuraMat(gemHex, rarityTierLevel > 0 ? 0.12 + rarityTierLevel * 0.04 : 0.05)
+    );
+    headAura.position.y = 0.86;
+    g.add(headAura);
+
     for (let f = 0; f < 4; f++) {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.035), darkIronMat);
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.19, 0.036), rarityTierLevel > 0 ? steelMat : darkIronMat);
       fin.position.y = 0.84;
       fin.rotation.y = (f * Math.PI) / 4;
       fin.castShadow = true;
       g.add(fin);
     }
-    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 6), steelMat);
-    finial.position.y = 1.02;
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), crystalMat);
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.21, 6), steelMat);
+    finial.position.y = 1.03;
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.068 * gemScaleBoost, 0), crystalMat);
     gem.position.y = 0.84;
-    g.add(shaft, grip, pommel, collar, finial, gem);
+
+    // Individual socketed gem nodes encircling the mace crown
+    socketColors.slice(0, 3).forEach((sHex, idx) => {
+      const ang = (idx / Math.max(1, socketColors.length)) * Math.PI * 2;
+      const sGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.042 * gemScaleBoost, 0),
+        makeSocketGemMat(sHex)
+      );
+      sGem.position.set(Math.cos(ang) * 0.145, 0.84, Math.sin(ang) * 0.145);
+      g.add(sGem);
+    });
+
+    g.add(shaft, grip, pommel, collar, finial, gem, makeOrbitShards(0.26, 0.86, gemHex));
     return g;
   };
 
   if (hero.weaponType === 'blade') {
-    // Dual gothic ornate flanged war-maces + glowing elemental inlays
     const wR = makeGothicMace();
     wR.rotation.x = Math.PI * 0.44;
     wR.position.set(0.04, 0.02, 0.12);
@@ -471,22 +571,45 @@ function buildDetailedWeapon(
     wL.add(leftMuzzle);
     left.add(wL);
   } else if (hero.weaponType === 'shield') {
-    // Ornate gold-rimmed kite shield + rune broadsword
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.12, 0.035), steelMat);
+    // Rarity-sheened rune broadsword with additive blade aura & socketed gem inlays
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.115, 1.14, 0.036), steelMat);
     blade.position.y = 0.56;
     blade.castShadow = true;
-    const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.82, 0.048), crystalMat);
-    fuller.position.y = 0.48;
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.075, 0.09), goldMat);
+    const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.18, 4), steelMat);
+    bladeTip.rotation.y = Math.PI / 4;
+    bladeTip.scale.set(1.18, 1, 0.42);
+    bladeTip.position.y = 1.2;
+
+    const bladeAura = new THREE.Mesh(
+      new THREE.BoxGeometry(0.155, 1.22, 0.068),
+      makeAuraMat(gemHex, rarityTierLevel > 0 ? 0.13 + rarityTierLevel * 0.045 : 0.05)
+    );
+    bladeAura.position.y = 0.62;
+
+    const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.84, 0.05), crystalMat);
+    fuller.position.y = 0.49;
+
+    // Socketed gem crystals embedded along the sword fuller
+    socketColors.slice(0, 3).forEach((sHex, idx) => {
+      const sGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.046 * gemScaleBoost, 0),
+        makeSocketGemMat(sHex)
+      );
+      sGem.position.set(0, 0.28 + idx * 0.27, 0.032);
+      right.add(sGem);
+    });
+
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.095), goldMat);
     guard.position.y = 0.02;
     const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.24, 10), new THREE.MeshStandardMaterial({ color: 0x3b2418, roughness: 0.78 }));
     hilt.position.y = -0.1;
     const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), goldMat);
     pommel.position.y = -0.24;
-    rightMuzzle.position.set(0, 1.12, 0.04);
-    right.add(blade, fuller, guard, hilt, pommel, rightMuzzle);
+    rightMuzzle.position.set(0, 1.18, 0.04);
+    right.add(blade, bladeTip, bladeAura, fuller, guard, hilt, pommel, makeOrbitShards(0.22, 0.62, gemHex), rightMuzzle);
     right.rotation.x = 0.35;
 
+    // Ornate kite shield infused with armor/weapon rarity sheen, socket gems & energy barrier aura
     const shieldShape = new THREE.Shape();
     shieldShape.moveTo(0, 0.38);
     shieldShape.lineTo(0.28, 0.26);
@@ -497,14 +620,64 @@ function buildDetailedWeapon(
     shieldShape.closePath();
     const shieldGeo = new THREE.ExtrudeGeometry(shieldShape, { depth: 0.06, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 2 });
     shieldGeo.center();
-    const shieldMesh = new THREE.Mesh(shieldGeo, goldMat);
-    const shieldInner = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.09, 6), new THREE.MeshStandardMaterial({ color: hero.cloakColor, roughness: 0.4, metalness: 0.3 }));
+
+    const shieldRimMat = new THREE.MeshPhysicalMaterial({
+      color: sRarity && sRarity !== 'Common' ? new THREE.Color(shieldRarityHex).lerp(new THREE.Color(0xf6d27a), 0.35) : goldMat.color,
+      roughness: shieldTierLevel >= 3 ? 0.14 : 0.22,
+      metalness: 0.94,
+      clearcoat: shieldTierLevel >= 2 ? 0.7 : 0.35,
+      emissive: sRarity && sRarity !== 'Common' ? new THREE.Color(shieldRarityHex) : new THREE.Color(0x000000),
+      emissiveIntensity: shieldTierLevel * 0.12,
+    });
+    shieldPlateMaterials.push(shieldRimMat);
+
+    const shieldMesh = new THREE.Mesh(shieldGeo, shieldRimMat);
+    const shieldInnerMat = new THREE.MeshStandardMaterial({
+      color: sRarity && sRarity !== 'Common' ? new THREE.Color(hero.cloakColor).lerp(new THREE.Color(shieldRarityHex), 0.28) : hero.cloakColor,
+      roughness: 0.34,
+      metalness: 0.45,
+      emissive: sRarity && sRarity !== 'Common' ? new THREE.Color(shieldRarityHex) : new THREE.Color(0x000000),
+      emissiveIntensity: shieldTierLevel * 0.08,
+    });
+    shieldPlateMaterials.push(shieldInnerMat);
+
+    const shieldInner = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.145, 0.092, 6), shieldInnerMat);
     shieldInner.rotation.x = Math.PI / 2;
     shieldInner.position.z = 0.02;
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), crystalMat);
-    gem.position.z = 0.08;
+
+    const shieldAuraMesh = new THREE.Mesh(
+      shieldGeo,
+      makeAuraMat(gemHex, shieldTierLevel > 0 ? 0.12 + shieldTierLevel * 0.04 : 0.05, true)
+    );
+    shieldAuraMesh.scale.set(1.16, 1.14, 1.25);
+    shieldAuraMesh.position.z = 0.025;
+
+    const shieldRuneRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.014, 8, 28),
+      makeAuraMat(shieldRarityHex, shieldTierLevel > 0 ? 0.24 + shieldTierLevel * 0.08 : 0.08, true)
+    );
+    shieldRuneRing.position.z = 0.085;
+
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.095 * gemScaleBoost, 0), crystalMat);
+    gem.position.z = 0.085;
+
+    // Socketed corner gems around the shield crest
+    socketColors.slice(0, 3).forEach((sHex, idx) => {
+      const ang = -Math.PI * 0.5 + (idx - (socketColors.length - 1) / 2) * 0.95;
+      const sGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.036 * gemScaleBoost, 0),
+        makeSocketGemMat(sHex)
+      );
+      sGem.position.set(Math.cos(ang) * 0.19, Math.sin(ang) * 0.19 + 0.03, 0.085);
+      left.add(sGem);
+    });
+
+    const shieldOrbit = makeOrbitShards(0.36, 0, gemHex);
+    shieldOrbit.rotation.x = Math.PI / 2;
+    shieldOrbit.position.set(0, 0, 0.09);
+
     leftMuzzle.position.set(0, 0, 0.24);
-    left.add(shieldMesh, shieldInner, gem, leftMuzzle);
+    left.add(shieldMesh, shieldInner, shieldAuraMesh, shieldRuneRing, gem, shieldOrbit, leftMuzzle);
     left.position.set(-0.08, 0.04, 0.14);
     left.rotation.y = 0.45;
   } else if (hero.weaponType === 'staff') {
@@ -513,50 +686,116 @@ function buildDetailedWeapon(
     shaft.castShadow = true;
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.032, 10, 24), goldMat);
     ring.position.y = 1.38;
-    const crescent = new THREE.Mesh(createCrescentGeo(0.22), goldMat);
+    const ringAura = new THREE.Mesh(
+      new THREE.TorusGeometry(0.255, 0.022, 8, 28),
+      makeAuraMat(gemHex, rarityTierLevel > 0 ? 0.18 + rarityTierLevel * 0.06 : 0.08)
+    );
+    ringAura.position.y = 1.38;
+    const crescent = new THREE.Mesh(createCrescentGeo(0.22), rarityTierLevel > 0 ? steelMat : goldMat);
     crescent.position.y = 1.38;
     crescent.rotation.z = Math.PI * 0.5;
-    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 1), crystalMat);
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.135 * gemScaleBoost, 1), crystalMat);
     orb.position.y = 1.38;
+    const orbAura = new THREE.Mesh(
+      new THREE.SphereGeometry(0.21, 14, 12),
+      makeAuraMat(gemHex, rarityTierLevel > 0 ? 0.16 + rarityTierLevel * 0.05 : 0.06)
+    );
+    orbAura.position.y = 1.38;
+
+    socketColors.slice(0, 3).forEach((sHex, idx) => {
+      const ang = (idx / Math.max(1, socketColors.length)) * Math.PI * 2;
+      const sGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.044 * gemScaleBoost, 0), makeSocketGemMat(sHex));
+      sGem.position.set(Math.cos(ang) * 0.24, 1.38 + Math.sin(ang) * 0.24, 0.05);
+      right.add(sGem);
+    });
+
     rightMuzzle.position.set(0, 1.38, 0.16);
     leftMuzzle.position.set(0, 0, 0.22);
-    right.add(shaft, ring, crescent, orb, rightMuzzle);
+    right.add(shaft, ring, ringAura, crescent, orb, orbAura, makeOrbitShards(0.32, 1.38, gemHex), rightMuzzle);
     left.add(leftMuzzle);
   } else if (hero.weaponType === 'bow') {
-    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.035, 10, 24, Math.PI * 1.15), new THREE.MeshStandardMaterial({ color: 0x6b4122, roughness: 0.52, metalness: 0.15 }));
+    const bow = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.036, 10, 24, Math.PI * 1.15),
+      rarityTierLevel >= 2
+        ? steelMat
+        : new THREE.MeshStandardMaterial({ color: 0x6b4122, roughness: 0.52, metalness: 0.15 })
+    );
     bow.rotation.z = -Math.PI * 0.58;
     bow.rotation.y = Math.PI * 0.5;
     bow.position.set(0.02, 0.12, 0.18);
+    const bowAura = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.058, 8, 24, Math.PI * 1.15),
+      makeAuraMat(gemHex, rarityTierLevel > 0 ? 0.14 + rarityTierLevel * 0.04 : 0.05)
+    );
+    bowAura.rotation.copy(bow.rotation);
+    bowAura.position.copy(bow.position);
+    const bowString = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.008, 1.06, 6),
+      makeAuraMat(gemHex, 0.65)
+    );
+    bowString.position.set(0.02, 0.12, 0.04);
     const tipA = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 8), goldMat);
     tipA.position.set(0.02, 0.66, 0.04);
     const tipB = tipA.clone();
     tipB.position.set(0.02, -0.42, 0.04);
     tipB.rotation.x = Math.PI;
-    const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.92, 6), steelMat);
+    const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.92, 6), steelMat);
     arrow.rotation.x = Math.PI / 2;
     arrow.position.set(0.02, 0.12, 0.34);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.16, 5), crystalMat);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.048 * gemScaleBoost, 0.18, 5), crystalMat);
     tip.rotation.x = Math.PI / 2;
     tip.position.set(0.02, 0.12, 0.84);
+
+    socketColors.slice(0, 3).forEach((sHex, idx) => {
+      const sGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.036 * gemScaleBoost, 0), makeSocketGemMat(sHex));
+      sGem.position.set(0.02, -0.14 + idx * 0.26, 0.54 - Math.abs(idx - 1) * 0.14);
+      left.add(sGem);
+    });
+
     leftMuzzle.position.set(0.02, 0.12, 0.92);
     rightMuzzle.position.set(0, 0.02, 0.24);
-    left.add(bow, tipA, tipB, arrow, tip, leftMuzzle);
+    left.add(bow, bowAura, bowString, tipA, tipB, arrow, tip, makeOrbitShards(0.24, 0.12, gemHex), leftMuzzle);
     right.add(rightMuzzle);
   } else {
-    // Lotus Weaver lantern staff
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.035, 1.55, 10), goldMat);
+    // Lotus Weaver lantern staff with rarity halo & gem-infused petals
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.035, 1.55, 10), rarityTierLevel > 0 ? steelMat : goldMat);
     shaft.position.y = 0.28;
-    const lantern = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 1), crystalMat);
+    const lantern = new THREE.Mesh(new THREE.DodecahedronGeometry(0.165 * gemScaleBoost, 1), crystalMat);
     lantern.position.y = 1.12;
+    const lanternAura = new THREE.Mesh(
+      new THREE.SphereGeometry(0.245, 14, 12),
+      makeAuraMat(gemHex, rarityTierLevel > 0 ? 0.18 + rarityTierLevel * 0.05 : 0.07)
+    );
+    lanternAura.position.y = 1.12;
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.14, 8), goldMat);
     cap.position.y = 1.28;
+
+    socketColors.slice(0, 3).forEach((sHex, idx) => {
+      const ang = (idx / Math.max(1, socketColors.length)) * Math.PI * 2;
+      const sGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.044 * gemScaleBoost, 0), makeSocketGemMat(sHex));
+      sGem.position.set(Math.cos(ang) * 0.22, 1.12, Math.sin(ang) * 0.22);
+      right.add(sGem);
+    });
+
     rightMuzzle.position.set(0, 1.12, 0.18);
     leftMuzzle.position.set(0, 0, 0.22);
-    right.add(shaft, lantern, cap, rightMuzzle);
+    right.add(shaft, lantern, lanternAura, cap, makeOrbitShards(0.32, 1.12, gemHex), rightMuzzle);
     left.add(leftMuzzle);
   }
 
-  return { right, left, rightMuzzle, leftMuzzle };
+  return {
+    right,
+    left,
+    rightMuzzle,
+    leftMuzzle,
+    weaponAuraMaterials,
+    shieldAuraMaterials,
+    shieldPlateMaterials,
+    overchargeOrbitGroups,
+    rarityColor,
+    gemColor,
+    rarityTierLevel,
+  };
 }
 
 export interface DetailedHeroRig {
@@ -575,10 +814,143 @@ export interface DetailedHeroRig {
   forgeAura: THREE.Mesh;
   materials: THREE.MeshStandardMaterial[];
   crystalMaterials: THREE.MeshPhysicalMaterial[];
-  setHeroVisual: (hero: HeroDefinition, forgeLevel: number, forgeElement: ElementType) => void;
+  weaponBladeMaterials: THREE.MeshPhysicalMaterial[];
+  weaponAuraMaterials: THREE.MeshBasicMaterial[];
+  shieldAuraMaterials: THREE.MeshBasicMaterial[];
+  shieldPlateMaterials: THREE.MeshStandardMaterial[];
+  overchargeOrbitGroups: THREE.Group[];
+  rarityColor: THREE.Color;
+  gemColor: THREE.Color;
+  rarityTierLevel: number;
+  setHeroVisual: (
+    hero: HeroDefinition,
+    forgeLevel: number,
+    forgeElement: ElementType,
+    visualMods?: HeroVisualMods
+  ) => void;
 }
 
-export function createDetailedHeroModel(initialHero: HeroDefinition): DetailedHeroRig {
+const _tmpAuraCol = new THREE.Color();
+const _rageColA = new THREE.Color('#ff5722');
+const _rageColB = new THREE.Color('#ffe066');
+const _ocColA = new THREE.Color('#38bdf8');
+const _ocColB = new THREE.Color('#fef08a');
+
+export function applyHeroAuraState(
+  rig: DetailedHeroRig,
+  time: number,
+  attackEnv: number,
+  overchargeActive: boolean,
+  hordeRageActive: boolean
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * (hordeRageActive ? 14 : overchargeActive ? 10 : 3.6));
+  const tierBoost = rig.rarityTierLevel * 0.055;
+
+  // Compute dynamic tint blending rarity/gem base with Overcharge (cyan-gold) or Horde Rage (flame-amber)
+  if (hordeRageActive) {
+    _tmpAuraCol.copy(_rageColA).lerp(_rageColB, pulse * 0.65);
+  } else if (overchargeActive) {
+    _tmpAuraCol.copy(_ocColA).lerp(_ocColB, pulse * 0.55);
+  } else {
+    _tmpAuraCol.copy(rig.gemColor);
+  }
+
+  // Weapon crystal core intensity
+  const crystalGlow =
+    0.72 +
+    tierBoost * 2.2 +
+    attackEnv * 2.1 +
+    (hordeRageActive ? 1.55 + pulse * 0.65 : overchargeActive ? 1.15 + pulse * 0.5 : pulse * 0.25);
+  for (let i = 0; i < rig.crystalMaterials.length; i++) {
+    const cm = rig.crystalMaterials[i];
+    cm.emissiveIntensity = crystalGlow;
+    if (hordeRageActive || overchargeActive) {
+      cm.emissive.copy(_tmpAuraCol);
+    } else {
+      cm.emissive.copy(rig.gemColor);
+    }
+  }
+
+  // Weapon blade sheen & emissive edge glow
+  for (let i = 0; i < rig.weaponBladeMaterials.length; i++) {
+    const bm = rig.weaponBladeMaterials[i];
+    if (hordeRageActive) {
+      bm.emissive.copy(_tmpAuraCol);
+      bm.emissiveIntensity = 0.42 + pulse * 0.34 + attackEnv * 0.45;
+    } else if (overchargeActive) {
+      bm.emissive.copy(_tmpAuraCol);
+      bm.emissiveIntensity = 0.32 + pulse * 0.28 + attackEnv * 0.35;
+    } else {
+      bm.emissive.copy(rig.rarityColor);
+      bm.emissiveIntensity = rig.rarityTierLevel * 0.08 + attackEnv * 0.3 + pulse * (rig.rarityTierLevel * 0.03);
+    }
+  }
+
+  // Additive blade / staff / bow aura shell
+  const wAuraOp = hordeRageActive
+    ? 0.42 + pulse * 0.24 + attackEnv * 0.25
+    : overchargeActive
+      ? 0.34 + pulse * 0.2 + attackEnv * 0.22
+      : rig.rarityTierLevel > 0
+        ? 0.12 + tierBoost + attackEnv * 0.28 + pulse * 0.06
+        : 0.04 + attackEnv * 0.26;
+  for (let i = 0; i < rig.weaponAuraMaterials.length; i++) {
+    const am = rig.weaponAuraMaterials[i];
+    am.color.copy(_tmpAuraCol);
+    am.opacity = Math.min(0.88, wAuraOp);
+  }
+
+  // Shield energy barrier & runic rim
+  const sAuraOp = hordeRageActive
+    ? 0.45 + pulse * 0.25 + attackEnv * 0.22
+    : overchargeActive
+      ? 0.36 + pulse * 0.22 + attackEnv * 0.2
+      : rig.rarityTierLevel > 0
+        ? 0.14 + tierBoost + attackEnv * 0.24 + pulse * 0.06
+        : 0.05 + attackEnv * 0.22;
+  for (let i = 0; i < rig.shieldAuraMaterials.length; i++) {
+    const sm = rig.shieldAuraMaterials[i];
+    sm.color.copy(_tmpAuraCol);
+    sm.opacity = Math.min(0.88, sAuraOp);
+  }
+
+  for (let i = 0; i < rig.shieldPlateMaterials.length; i++) {
+    const sp = rig.shieldPlateMaterials[i];
+    if (hordeRageActive || overchargeActive) {
+      sp.emissive.copy(_tmpAuraCol);
+      sp.emissiveIntensity = (hordeRageActive ? 0.34 : 0.26) + pulse * 0.2;
+    } else if (rig.rarityTierLevel > 0) {
+      sp.emissive.copy(rig.rarityColor);
+      sp.emissiveIntensity = 0.08 + rig.rarityTierLevel * 0.06 + pulse * 0.04;
+    }
+  }
+
+  // Orbiting Overcharge / Horde Rage shards directly on blades & shield
+  const showOrbits = hordeRageActive || overchargeActive || rig.rarityTierLevel >= 4;
+  for (let i = 0; i < rig.overchargeOrbitGroups.length; i++) {
+    const grp = rig.overchargeOrbitGroups[i];
+    grp.visible = showOrbits;
+    if (showOrbits) {
+      grp.rotation.y = time * (hordeRageActive ? 5.8 : overchargeActive ? 4.2 : 1.6);
+      grp.rotation.z = Math.sin(time * 2.4 + i) * 0.18;
+      const sc = hordeRageActive ? 1.15 + pulse * 0.14 : overchargeActive ? 1.05 + pulse * 0.1 : 0.92;
+      grp.scale.setScalar(sc);
+    }
+  }
+}
+
+const RARITY_STEEL_TINT: Record<GearRarity, number> = {
+  Common: 0xd8e1e8,
+  Uncommon: 0x8de8b8,
+  Rare: 0x7acbff,
+  Epic: 0xc99cff,
+  Ancestral: 0xffe27a,
+};
+
+export function createDetailedHeroModel(
+  initialHero: HeroDefinition,
+  initialMods?: HeroVisualMods
+): DetailedHeroRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -625,12 +997,20 @@ export function createDetailedHeroModel(initialHero: HeroDefinition): DetailedHe
   const rightArmPivot = new THREE.Group();
   const materials: THREE.MeshStandardMaterial[] = [];
   const crystalMaterials: THREE.MeshPhysicalMaterial[] = [];
+  const weaponBladeMaterials: THREE.MeshPhysicalMaterial[] = [];
+  const weaponAuraMaterials: THREE.MeshBasicMaterial[] = [];
+  const shieldAuraMaterials: THREE.MeshBasicMaterial[] = [];
+  const shieldPlateMaterials: THREE.MeshStandardMaterial[] = [];
+  const overchargeOrbitGroups: THREE.Group[] = [];
+  let rarityColorRef = new THREE.Color(ELEMENT_META[initialHero.primaryElement].color);
+  let gemColorRef = new THREE.Color(initialMods?.gemColor ?? ELEMENT_META[initialHero.primaryElement].color);
+  let rarityTierLevelRef = 0;
   let rightMuzzleRef: THREE.Object3D = rightArmPivot;
   let leftMuzzleRef: THREE.Object3D = leftArmPivot;
 
   body.add(headGroup, mantleGroup, skirtGroup, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot);
 
-  const buildCharacter = (hero: HeroDefinition) => {
+  const buildCharacter = (hero: HeroDefinition, visualMods?: HeroVisualMods) => {
     // Clear previous hero sub-meshes
     [headGroup, mantleGroup, skirtGroup, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot].forEach((g) => {
       while (g.children.length > 0) g.remove(g.children[0]);
@@ -644,6 +1024,11 @@ export function createDetailedHeroModel(initialHero: HeroDefinition): DetailedHe
     }
     materials.length = 0;
     crystalMaterials.length = 0;
+    weaponBladeMaterials.length = 0;
+    weaponAuraMaterials.length = 0;
+    shieldAuraMaterials.length = 0;
+    shieldPlateMaterials.length = 0;
+    overchargeOrbitGroups.length = 0;
 
     const p = HERO_PALETTES[hero.id] ?? HERO_PALETTES.duelist;
     const faceTex = getFaceTexture(hero.id, p);
@@ -713,23 +1098,28 @@ export function createDetailedHeroModel(initialHero: HeroDefinition): DetailedHe
       metalness: 0.92,
       clearcoat: 0.35,
     });
+    const rarityKey = visualMods?.weaponRarity;
+    const steelTint = rarityKey ? RARITY_STEEL_TINT[rarityKey] : 0xd8e1e8;
     const steelMat = new THREE.MeshPhysicalMaterial({
-      color: 0xd8e1e8,
-      roughness: 0.2,
-      metalness: 0.9,
-      clearcoat: 0.3,
+      color: steelTint,
+      roughness: rarityKey === 'Ancestral' || rarityKey === 'Epic' ? 0.14 : 0.2,
+      metalness: 0.92,
+      clearcoat: rarityKey === 'Ancestral' ? 0.8 : 0.35,
+      emissive: rarityKey && rarityKey !== 'Common' ? new THREE.Color(RARITY_META[rarityKey].color) : new THREE.Color(0x000000),
+      emissiveIntensity: rarityKey === 'Ancestral' ? 0.32 : rarityKey === 'Epic' ? 0.22 : rarityKey === 'Rare' ? 0.14 : rarityKey === 'Uncommon' ? 0.08 : 0,
     });
     const darkIronMat = new THREE.MeshStandardMaterial({
       color: 0x2b2d34,
       roughness: 0.36,
       metalness: 0.76,
     });
+    const activeCrystalHex = visualMods?.gemColor ?? elemColor;
     const crystalMat = new THREE.MeshPhysicalMaterial({
-      color: elemColor,
-      emissive: elemColor,
-      emissiveIntensity: 1.1,
-      roughness: 0.12,
-      metalness: 0.15,
+      color: activeCrystalHex,
+      emissive: activeCrystalHex,
+      emissiveIntensity: visualMods?.gemColor ? 1.45 : 1.1,
+      roughness: 0.1,
+      metalness: 0.18,
       clearcoat: 1.0,
     });
     const flowerMat = new THREE.MeshStandardMaterial({
@@ -942,7 +1332,15 @@ export function createDetailedHeroModel(initialHero: HeroDefinition): DetailedHe
 
     // ===== 5. ARMS, PUFF SLEEVES, LACED GAUNTLETS & DETAILED WEAPONS =====
     crystalMaterials.push(crystalMat);
-    const weapons = buildDetailedWeapon(hero, goldMat, steelMat, darkIronMat, crystalMat);
+    weaponBladeMaterials.push(steelMat);
+    const weapons = buildDetailedWeapon(hero, goldMat, steelMat, darkIronMat, crystalMat, visualMods);
+    weaponAuraMaterials.push(...weapons.weaponAuraMaterials);
+    shieldAuraMaterials.push(...weapons.shieldAuraMaterials);
+    shieldPlateMaterials.push(...weapons.shieldPlateMaterials);
+    overchargeOrbitGroups.push(...weapons.overchargeOrbitGroups);
+    rarityColorRef = weapons.rarityColor;
+    gemColorRef = weapons.gemColor;
+    rarityTierLevelRef = weapons.rarityTierLevel;
     rightMuzzleRef = weapons.rightMuzzle;
     leftMuzzleRef = weapons.leftMuzzle;
     const buildArm = (pivot: THREE.Group, dir: number, weapon: THREE.Group) => {
@@ -1090,14 +1488,22 @@ export function createDetailedHeroModel(initialHero: HeroDefinition): DetailedHe
     }
   };
 
-  buildCharacter(initialHero);
+  buildCharacter(initialHero, initialMods);
 
-  const setHeroVisual = (hero: HeroDefinition, forgeLevel: number, forgeElement: ElementType) => {
-    ringMat.color.set(hero.cloakTrim);
-    buildCharacter(hero);
+  const setHeroVisual = (
+    hero: HeroDefinition,
+    forgeLevel: number,
+    forgeElement: ElementType,
+    visualMods?: HeroVisualMods
+  ) => {
+    ringMat.color.set(visualMods?.gemColor ?? hero.cloakTrim);
+    buildCharacter(hero, visualMods);
     if (forgeLevel > 0) {
-      auraMat.color.set(ELEMENT_META[forgeElement].color);
-      auraMat.opacity = Math.min(0.65, 0.22 + forgeLevel * 0.045);
+      auraMat.color.set(visualMods?.gemColor ?? ELEMENT_META[forgeElement].color);
+      auraMat.opacity = Math.min(0.68, 0.22 + forgeLevel * 0.045);
+    } else if (visualMods?.weaponRarity && visualMods.weaponRarity !== 'Common') {
+      auraMat.color.set(RARITY_META[visualMods.weaponRarity].color);
+      auraMat.opacity = visualMods.weaponRarity === 'Ancestral' ? 0.42 : visualMods.weaponRarity === 'Epic' ? 0.3 : 0.18;
     } else {
       auraMat.opacity = 0;
     }
@@ -1123,6 +1529,20 @@ export function createDetailedHeroModel(initialHero: HeroDefinition): DetailedHe
     forgeAura,
     materials,
     crystalMaterials,
+    weaponBladeMaterials,
+    weaponAuraMaterials,
+    shieldAuraMaterials,
+    shieldPlateMaterials,
+    overchargeOrbitGroups,
+    get rarityColor() {
+      return rarityColorRef;
+    },
+    get gemColor() {
+      return gemColorRef;
+    },
+    get rarityTierLevel() {
+      return rarityTierLevelRef;
+    },
     setHeroVisual,
   };
 }

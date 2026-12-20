@@ -2123,7 +2123,10 @@ export function createLandmark3D(kind: 'shrine' | 'lantern' | 'crystal' | 'rock'
   return g;
 }
 
-export function createPickup3D(kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest', color: string): THREE.Group {
+export function createPickup3D(
+  kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest' | 'crystal' | 'stone' | 'gem' | 'gear',
+  color: string
+): THREE.Group {
   const g = new THREE.Group();
   const goldMat = pbrMat(0xf5c852, { roughness: 0.16, metalness: 0.94, clearcoat: 0.48, emissive: 0x8a5808, emissiveIntensity: 0.25 });
 
@@ -2164,6 +2167,151 @@ export function createPickup3D(kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest
     const spark = new THREE.Mesh(cachedGeo('hi_pk_mspark', () => new THREE.SphereGeometry(0.065, 14, 12)), pbrMat(0x7dd3fc, { emissive: 0x38bdf8, emissiveIntensity: 1.9 }));
     spark.position.set(0, -0.06, 0);
     g.add(arc, tipR, tipB, spark);
+  } else if (kind === 'crystal') {
+    const cMat = pbrMat(color, {
+      roughness: 0.06,
+      metalness: 0.35,
+      clearcoat: 1.0,
+      emissive: color,
+      emissiveIntensity: 1.45,
+      iridescence: 0.7,
+    });
+    const spire = new THREE.Mesh(cachedGeo('hi_pk_cry', () => new THREE.OctahedronGeometry(0.32, 0)), cMat);
+    spire.scale.set(0.68, 1.55, 0.68);
+    const subA = new THREE.Mesh(cachedGeo('hi_pk_cry_s', () => new THREE.OctahedronGeometry(0.16, 0)), cMat);
+    subA.position.set(0.2, -0.14, 0.06);
+    subA.rotation.z = -0.5;
+    subA.scale.set(0.7, 1.4, 0.7);
+    const subB = new THREE.Mesh(cachedGeo('hi_pk_cry_s', () => new THREE.OctahedronGeometry(0.16, 0)), cMat);
+    subB.position.set(-0.18, -0.16, -0.08);
+    subB.rotation.z = 0.55;
+    subB.scale.set(0.65, 1.25, 0.65);
+    const ring = new THREE.Mesh(
+      cachedGeo('hi_pk_cry_r', () => new THREE.TorusGeometry(0.42, 0.02, 10, 32)),
+      new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.72 })
+    );
+    ring.rotation.x = Math.PI * 0.42;
+    g.add(spire, subA, subB, ring);
+  } else if (kind === 'stone') {
+    const stB = getStoneBundle();
+    const rockMat = pbrMat(0x283330, { map: stB.map, bumpMap: stB.bumpMap, bumpScale: 0.06, roughness: 0.62, metalness: 0.18 });
+    const runeMat = pbrMat(color, { roughness: 0.1, emissive: color, emissiveIntensity: 1.55, clearcoat: 0.9 });
+    const core = new THREE.Mesh(cachedGeo('hi_pk_st_c', () => new THREE.DodecahedronGeometry(0.32, 0)), rockMat);
+    core.scale.set(0.95, 1.18, 0.85);
+    const collar = new THREE.Mesh(cachedGeo('hi_pk_st_r', () => new THREE.TorusGeometry(0.36, 0.032, 10, 6)), runeMat);
+    collar.rotation.x = Math.PI / 2;
+    const eye = new THREE.Mesh(cachedGeo('hi_pk_st_e', () => new THREE.OctahedronGeometry(0.14, 0)), runeMat);
+    eye.position.set(0, 0.04, 0.25);
+    eye.scale.set(0.75, 1.25, 0.55);
+    const beam = new THREE.Mesh(
+      cachedGeo('hi_pk_st_b', () => new THREE.CylinderGeometry(0.06, 0.2, 3.2, 14, 1, true)),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    beam.position.y = 1.4;
+    g.add(core, collar, eye, beam);
+  } else if (kind === 'gem') {
+    const gemMat = pbrMat(color, {
+      roughness: 0.04,
+      metalness: 0.3,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      emissive: color,
+      emissiveIntensity: 1.4,
+      iridescence: 0.85,
+    });
+    // Crown + pavilion faceted cut gem inside forged gold bezel
+    const crown = new THREE.Mesh(cachedGeo('hi_pk_gm_cr', () => new THREE.CylinderGeometry(0.18, 0.36, 0.2, 8)), gemMat);
+    crown.position.y = 0.12;
+    const pav = new THREE.Mesh(cachedGeo('hi_pk_gm_pv', () => new THREE.ConeGeometry(0.36, 0.42, 8)), gemMat);
+    pav.rotation.x = Math.PI;
+    pav.position.y = -0.19;
+    const bezel = new THREE.Mesh(cachedGeo('hi_pk_gm_bz', () => new THREE.TorusGeometry(0.38, 0.036, 12, 24)), goldMat);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.y = 0.02;
+    const orbit = new THREE.Mesh(
+      cachedGeo('hi_pk_gm_ob', () => new THREE.TorusGeometry(0.54, 0.018, 8, 32)),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8 })
+    );
+    orbit.rotation.set(Math.PI * 0.35, 0.4, 0);
+    const beam = new THREE.Mesh(
+      cachedGeo('hi_pk_gm_bm', () => new THREE.CylinderGeometry(0.08, 0.28, 5.2, 16, 1, true)),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    beam.position.y = 2.4;
+    g.add(crown, pav, bezel, orbit, beam);
+  } else if (kind === 'gear') {
+    const relicMat = pbrMat(color, {
+      roughness: 0.12,
+      metalness: 0.72,
+      clearcoat: 1.0,
+      emissive: color,
+      emissiveIntensity: 1.15,
+    });
+    const blade = new THREE.Mesh(cachedGeo('hi_pk_gr_bl', () => new THREE.OctahedronGeometry(0.38, 0)), relicMat);
+    blade.scale.set(0.62, 1.38, 0.35);
+    blade.position.y = 0.92;
+    const ring = new THREE.Mesh(cachedGeo('hi_pk_gr_rg', () => new THREE.TorusGeometry(0.52, 0.038, 12, 32)), goldMat);
+    ring.position.y = 0.92;
+    ring.rotation.x = Math.PI * 0.12;
+    const beamInner = new THREE.Mesh(
+      cachedGeo('hi_pk_gr_bi', () => new THREE.CylinderGeometry(0.11, 0.28, 7.6, 18, 1, true)),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    beamInner.position.y = 3.8;
+    const beamOuter = new THREE.Mesh(
+      cachedGeo('hi_pk_gr_bo', () => new THREE.CylinderGeometry(0.24, 0.62, 7.6, 18, 1, true)),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.26,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    beamOuter.position.y = 3.8;
+    const runeGeo = cachedGeo('hi_pk_gr_dn', () => {
+      const p = new THREE.RingGeometry(0.55, 0.9, 32);
+      p.rotateX(-Math.PI / 2);
+      return p;
+    });
+    const rune = new THREE.Mesh(
+      runeGeo,
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    rune.position.y = 0.05;
+    g.userData.spinRune = rune;
+    g.userData.spinCore = blade;
+    g.userData.spinRing = ring;
+    g.add(blade, ring, beamInner, beamOuter, rune);
   } else {
     // Ornate riveted treasure chest with wood-grain bump map, hinges, glowing treasure seam, spilled coins & rune pedestal
     const woodB = getWoodBundle('#6d3b1c');
@@ -2317,41 +2465,5 @@ export function createPickup3D(kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest
     g.add(innerBeam, outerBeam, rune);
     g.userData.spinRune = rune;
   }
-  return g;
-}
-
-export function createBastionShield3D(evolved: boolean): THREE.Group {
-  const g = new THREE.Group();
-  const trimMat = pbrMat(evolved ? 0xf5cb5c : 0xa5b4b0, { roughness: 0.18, metalness: 0.94, clearcoat: 0.48 });
-  const faceMat = pbrMat(evolved ? 0x3b2a14 : 0x1e4035, { roughness: 0.4, metalness: 0.4 });
-  const gemMat = pbrMat(evolved ? 0xfff3b0 : 0x62e397, {
-    roughness: 0.08,
-    clearcoat: 1.0,
-    emissive: evolved ? 0xffc83d : 0x3ec477,
-    emissiveIntensity: 1.35,
-  });
-
-  const shieldGeo = cachedGeo('hi_shd_kite', () => {
-    const s = new THREE.Shape();
-    s.moveTo(0, 0.46);
-    s.lineTo(0.32, 0.32);
-    s.lineTo(0.28, -0.14);
-    s.lineTo(0, -0.48);
-    s.lineTo(-0.28, -0.14);
-    s.lineTo(-0.32, 0.32);
-    s.closePath();
-    const gOut = new THREE.ExtrudeGeometry(s, { depth: 0.06, bevelEnabled: true, bevelSize: 0.025, bevelThickness: 0.025, bevelSegments: 3 });
-    gOut.center();
-    return gOut;
-  });
-
-  const rim = new THREE.Mesh(shieldGeo, trimMat);
-  rim.castShadow = true;
-  const inner = new THREE.Mesh(shieldGeo, faceMat);
-  inner.scale.set(0.76, 0.78, 1.15);
-  inner.position.z = 0.02;
-  const gem = new THREE.Mesh(cachedGeo('hi_shd_gem', () => new THREE.OctahedronGeometry(0.14, 0)), gemMat);
-  gem.position.z = 0.095;
-  g.add(rim, inner, gem);
   return g;
 }

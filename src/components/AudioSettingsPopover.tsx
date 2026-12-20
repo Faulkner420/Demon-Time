@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Music, SlidersHorizontal, Volume2, VolumeX, Check, Sparkles, X } from 'lucide-react';
+import { Music, SlidersHorizontal, Volume2, VolumeX, Check, Sparkles, X, Cloud } from 'lucide-react';
 import { MUSIC_TRACKS } from '../game/audio';
 import type { MusicTrackId, PersistentSave } from '../game/types';
 
@@ -12,6 +12,7 @@ interface AudioSettingsPopoverProps {
   onToggleMute: () => void;
   onUnlockAudio?: () => void;
   onPreviewSfx?: () => void;
+  onOpenBackup?: () => void;
 }
 
 export function AudioSettingsPopover({
@@ -22,6 +23,7 @@ export function AudioSettingsPopover({
   onToggleMute,
   onUnlockAudio,
   onPreviewSfx,
+  onOpenBackup,
 }: AudioSettingsPopoverProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -239,6 +241,20 @@ export function AudioSettingsPopover({
               })}
             </div>
           </div>
+
+          {onOpenBackup && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenBackup();
+              }}
+              className="mt-3 pt-2.5 w-full flex items-center justify-center gap-2 border-t border-white/10 text-xs font-semibold text-[#7dd3fc] hover:text-[#bae6fd] cursor-pointer transition-colors"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Cloud Save & JSON Backup</span>
+            </button>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

@@ -4,11 +4,14 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { GameHud } from './components/GameHud';
 import { Overlays } from './components/Overlays';
 import { TitleMenu } from './components/TitleMenu';
 import { GameEngine } from './game/engine';
 import { loadSave, persistSave } from './game/storage';
+import { auth } from './lib/firebase';
+import { uploadCloudSaveSlot } from './lib/cloudSave';
 import type { BiomeId, DifficultyMode, HeroId, HudSnapshot, PersistentSave } from './game/types';
 
 export default function App() {
@@ -17,10 +20,28 @@ export default function App() {
 
   const [save, setSave] = useState<PersistentSave>(() => loadSave());
   const [snap, setSnap] = useState<HudSnapshot | null>(null);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const cloudUserRef = useRef<User | null>(null);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      cloudUserRef.current = u;
+      setCloudUser(u);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
 
   const handleSaveFromEngine = useCallback((nextSave: PersistentSave) => {
     setSave(nextSave);
     persistSave(nextSave);
+    const activeUser = cloudUserRef.current;
+    if (activeUser?.uid && nextSave.settings.autoCloudBackup) {
+      void uploadCloudSaveSlot(activeUser.uid, nextSave, 'main', 'Main Save').catch(() => {
+        // Silent background retry via manual backup menu if offline/quota hit
+      });
+    }
   }, []);
 
   const handleUpdateSave = useCallback((updater: (prev: PersistentSave) => PersistentSave) => {
@@ -68,10 +89,6 @@ export default function App() {
 
   const handleToggleAutoAim = useCallback(() => {
     engineRef.current?.toggleAutoAim();
-  }, []);
-
-  const handleToggleAutoPick = useCallback(() => {
-    engineRef.current?.toggleAutoPick();
   }, []);
 
   const handleToggleMiniMode = useCallback(() => {
@@ -159,6 +176,8 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onUnlockAudio={handleUnlockAudio}
           onPreviewSfx={handlePreviewSfx}
+          cloudUser={cloudUser}
+          authReady={authReady}
         />
       )}
 
@@ -183,7 +202,6 @@ export default function App() {
           snap={snap}
           onSelectUpgrade={handleSelectUpgrade}
           onReroll={handleReroll}
-          onToggleAutoPick={handleToggleAutoPick}
           onCloseChest={handleCloseChest}
           onResume={handleResume}
           onRestart={handleRestart}

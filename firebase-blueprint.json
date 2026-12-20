@@ -1,0 +1,65 @@
+{
+  "entities": {
+    "CloudSaveSlot": {
+      "title": "CloudSaveSlot",
+      "description": "A private cross-device cloud backup of a player's DemonTime save state, stored strictly as native Firestore maps and lists with zero PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the save owner (immutable).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slotLabel": {
+          "type": "string",
+          "description": "Human-readable label for this save slot.",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Save backup schema version.",
+          "enum": [1]
+        },
+        "summary": {
+          "type": "object",
+          "description": "Compact metadata summary used for local vs. cloud comparison before restoring."
+        },
+        "saveData": {
+          "type": "object",
+          "description": "Full PersistentSave snapshot stored as native Firestore maps and bounded lists."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this cloud slot was first created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this cloud slot was last backed up."
+        }
+      },
+      "required": [
+        "ownerId",
+        "slotLabel",
+        "schemaVersion",
+        "summary",
+        "saveData",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/cloudSaves/{slotId}": {
+      "schema": {
+        "$ref": "#/entities/CloudSaveSlot"
+      },
+      "description": "Private player-owned cloud save backup documents (up to a few named slots such as 'main' and 'backup_1')."
+    }
+  }
+}

@@ -317,8 +317,8 @@ export function GearBagPanel({ save, onUpdateSave, onOpenForge }: GearBagPanelPr
               </div>
             )}
             {unequippedGear.length === 0 ? (
-              <div className="lumanto-card rounded-xl p-5 text-center text-xs text-[#9c9482]">
-                No spare gear in your bag. Defeat bosses, open chests, claim Daily Bounties, or craft gear in Forge & Gems.
+              <div className="lumanto-card rounded-xl p-5 text-center text-xs text-slate-400">
+                No spare gear in your bag. Defeat monsters, elite commanders, and bosses or open treasure chests during runs.
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -417,8 +417,8 @@ export function GearBagPanel({ save, onUpdateSave, onOpenForge }: GearBagPanelPr
               </div>
             )}
             {sortedGems.length === 0 ? (
-              <div className="lumanto-card rounded-xl p-5 text-center text-xs text-[#9c9482]">
-                No loose gems right now. Open chests, finish runs, claim Daily Bounties, or craft gems in Forge & Gems.
+              <div className="lumanto-card rounded-xl p-5 text-center text-xs text-slate-400">
+                No loose gems right now. Hunt monsters, elites, and bosses to collect random gem drops during runs.
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">

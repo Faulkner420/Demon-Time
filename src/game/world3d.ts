@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createDetailedHeroModel, type DetailedHeroRig } from './heroModels3d';
+import { applyHeroAuraState, createDetailedHeroModel, type DetailedHeroRig } from './heroModels3d';
+import type { HeroVisualMods } from './gearSystem';
 import { createRuinedBuilding3D, createTerrainDetail3D, type RuinKind, type TerrainDetailKind } from './environmentModels3d';
 import {
-  createBastionShield3D,
   createCompanionModel,
   createEnemyModel,
   createLandmark3D,
@@ -190,6 +190,11 @@ export interface RenderCompanionState {
   y: number;
   facing: number;
   facingAngle?: number;
+  attackPulse?: number;
+  joyPulse?: number;
+  rageActive?: boolean;
+  chargeRatio?: number;
+  level?: number;
 }
 
 export interface RenderProjectileState {
@@ -224,7 +229,7 @@ export interface RenderPickupState {
   ref: object;
   x: number;
   y: number;
-  kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest';
+  kind: 'xp' | 'gold' | 'berry' | 'magnet' | 'chest' | 'crystal' | 'stone' | 'gem' | 'gear';
   color: string;
 }
 
@@ -251,13 +256,6 @@ export interface RenderFloatingText {
   statusKey?: 'burn' | 'chill' | 'poison' | 'shock';
 }
 
-export interface RenderShieldState {
-  x: number;
-  y: number;
-  angle: number;
-  evolved: boolean;
-}
-
 export interface WorldRenderPayload {
   titleMode: boolean;
   elapsedTime: number;
@@ -266,6 +264,9 @@ export interface WorldRenderPayload {
   biome: BiomeDefinition;
   forgeLevel: number;
   forgeElement: ElementType;
+  heroVisualMods?: HeroVisualMods;
+  hordeRageActive?: boolean;
+  overchargeActive?: boolean;
   px: number;
   py: number;
   pvx: number;
@@ -284,7 +285,6 @@ export interface WorldRenderPayload {
   pickups: RenderPickupState[];
   particles: RenderParticleState[];
   floatingNumbers: RenderFloatingText[];
-  shields: RenderShieldState[];
   showHealthBars?: boolean;
 }
 
@@ -397,6 +397,7 @@ export class WorldRenderer3D {
   private currentHeroId = '';
   private currentForgeLevel = -1;
   private currentForgeEl: ElementType = 'earth';
+  private currentVisualKey = '';
 
   private enemyRigs = new Map<number, EnemyModelRig>();
   private phaseRings = new Map<
@@ -423,8 +424,6 @@ export class WorldRenderer3D {
   private minimapCacheBiome: BiomeId | null = null;
   private minimapCacheRange = -1;
   public minimapRange = 36; // toggles between 36 (1x) and 58 (1.6x wide)
-  private shieldPool: THREE.Group[] = [];
-  private shieldEvolvedState = false;
   private projPool: ProjectileVfxRig[] = [];
   private ringPool: AoERingVfxRig[] = [];
   private slashPool: SlashVfxRig[] = [];
@@ -1226,7 +1225,6 @@ export class WorldRenderer3D {
     this.companionRigs.clear();
     for (const [, m] of this.pickupMeshes) this.scene.remove(m);
     this.pickupMeshes.clear();
-    for (const m of this.shieldPool) m.visible = false;
     for (const p of this.projPool) p.root.visible = false;
     for (const r of this.ringPool) r.root.visible = false;
     for (const s of this.slashPool) s.root.visible = false;
@@ -1303,16 +1301,20 @@ export class WorldRenderer3D {
     const hz = state.py * WORLD_SCALE;
     const hy = groundHeightAt(hx, hz);
 
-    // Hero visual update
+    // Hero visual update (reflects equipped weapon/shield rarity, socketed gem crystals & Forge aura)
+    const vMods = state.heroVisualMods;
+    const vKey = `${vMods?.weaponRarity ?? ''}_${vMods?.shieldRarity ?? ''}_${vMods?.gemColor ?? ''}_${vMods?.gemTier ?? 0}_${(vMods?.weaponGemColors ?? []).join(',')}`;
     if (
       state.hero.id !== this.currentHeroId ||
       state.forgeLevel !== this.currentForgeLevel ||
-      state.forgeElement !== this.currentForgeEl
+      state.forgeElement !== this.currentForgeEl ||
+      vKey !== this.currentVisualKey
     ) {
-      this.heroRig.setHeroVisual(state.hero, state.forgeLevel, state.forgeElement);
+      this.heroRig.setHeroVisual(state.hero, state.forgeLevel, state.forgeElement, vMods);
       this.currentHeroId = state.hero.id;
       this.currentForgeLevel = state.forgeLevel;
       this.currentForgeEl = state.forgeElement;
+      this.currentVisualKey = vKey;
     }
 
     this.heroRig.root.position.set(hx, hy, hz);
@@ -1410,10 +1412,17 @@ export class WorldRenderer3D {
     this.heroRig.skirtGroup.rotation.x = runFactor * 0.18 + Math.cos(cycle) * 0.05 * runFactor;
     this.heroRig.forgeAura.rotation.z = state.elapsedTime * 1.1;
 
-    // Pulse weapon crystal glow bright during firing + update exact live 3D weapon muzzle flash!
-    for (const cm of this.heroRig.crystalMaterials) {
-      cm.emissiveIntensity = 0.68 + atkEnv * 2.4;
-    }
+    // Animate weapon rarity sheen, gem crystal glow, shield energy barrier & Overcharge / Horde Rage auras
+    const ocActive = Boolean(state.overchargeActive || state.heroVisualMods?.overcharge);
+    const rageActive = Boolean(state.hordeRageActive || state.heroVisualMods?.hordeRage);
+    applyHeroAuraState(this.heroRig, state.elapsedTime, atkEnv, ocActive, rageActive);
+    this.heroRig.forgeAura.scale.setScalar(
+      rageActive
+        ? 1.24 + Math.sin(state.elapsedTime * 11) * 0.09
+        : ocActive
+          ? 1.12 + Math.sin(state.elapsedTime * 8) * 0.06
+          : 1
+    );
     this.heroRig.root.updateMatrixWorld(true);
     const muzzleObj = (state.heroAttackHand === 'left' || wt === 'bow') && wt !== 'staff' && wt !== 'lotus' && wt !== 'shield'
       ? this.heroRig.leftMuzzle
@@ -1793,110 +1802,125 @@ export class WorldRenderer3D {
       rig.root.rotation.y = dampYaw(rig.root.rotation.y, petTargetYaw, 10.5);
 
       const pt = state.elapsedTime;
-      const pPhase = (rig.gaitPhase ?? 0) + dt * (rig.locomotion === 'crawler' ? 5 + petSpeed * 4.5 : 3.2 + petSpeed * 3.1);
+      const atk = c.attackPulse ?? 0;
+      const joy = c.joyPulse ?? 0;
+      const rage = Boolean(c.rageActive);
+      const chg = c.chargeRatio ?? 0;
+      const speedBoost = rage ? 1.45 : 1.0;
+      const pPhase = (rig.gaitPhase ?? 0) + dt * speedBoost * (rig.locomotion === 'crawler' ? 5.5 + petSpeed * 4.8 : 3.2 + petSpeed * 3.1);
       rig.gaitPhase = pPhase;
       const sPet = Math.sin(pPhase);
       const breathePet = Math.sin(pt * 3.2);
+      const joyHop = Math.sin(joy * Math.PI) * 0.28;
+      const atkLunge = Math.sin(atk * Math.PI) * 0.22;
 
       if (rig.locomotion === 'quadruped') {
         // Grounded 4-leg diagonal trot/gallop + happy wagging tail + alert head
-        rig.body.position.y = Math.abs(sPet) * 0.032 * petBlend;
-        rig.body.rotation.x = petBlend * 0.07 + sPet * 0.035 * petBlend;
+        rig.body.position.y = Math.abs(sPet) * 0.036 * petBlend + joyHop;
+        rig.body.rotation.x = petBlend * 0.08 + sPet * 0.035 * petBlend + atkLunge * 0.85;
         rig.body.rotation.z = Math.cos(pPhase) * 0.035 * petBlend;
-        rig.body.scale.set(1, 1 + breathePet * 0.022 * (1 - petBlend * 0.6), 1);
-        const legSwing = 0.56 * petBlend;
+        rig.body.scale.set(
+          1 + atk * 0.06,
+          1 + breathePet * 0.022 * (1 - petBlend * 0.6) + atk * 0.04,
+          1 + atk * 0.08
+        );
+        const legSwing = 0.58 * petBlend * (rage ? 1.18 : 1);
         if (rig.frontLeftLeg) rig.frontLeftLeg.rotation.x = sPet * legSwing;
         if (rig.backRightLeg) rig.backRightLeg.rotation.x = sPet * legSwing * 0.92;
         if (rig.frontRightLeg) rig.frontRightLeg.rotation.x = -sPet * legSwing;
         if (rig.backLeftLeg) rig.backLeftLeg.rotation.x = -sPet * legSwing * 0.92;
         if (rig.tail) {
-          rig.tail.rotation.y = Math.sin(pt * (4.2 + petBlend * 6.5)) * (0.28 + petBlend * 0.22);
+          rig.tail.rotation.y = Math.sin(pt * (4.4 + petBlend * 6.8 + (rage ? 5 : 0))) * (0.3 + petBlend * 0.24);
           rig.tail.rotation.x = -0.08 + petBlend * 0.16;
         }
         if (rig.head) {
-          rig.head.rotation.x = -petBlend * 0.06 + breathePet * 0.035;
+          rig.head.rotation.x = -petBlend * 0.06 + breathePet * 0.035 - atkLunge * 0.9;
           rig.head.rotation.y = Math.sin(pt * 1.8) * 0.08 * (1 - petBlend * 0.7);
         }
       } else if (rig.locomotion === 'hop') {
-        // Playful low hop stride when chasing loot, grounded breathing when resting
-        const hopLift = Math.max(0, Math.sin(pPhase)) * 0.16 * petBlend;
-        rig.body.position.y = hopLift;
-        rig.body.rotation.x = Math.cos(pPhase) * 0.18 * petBlend;
-        rig.body.scale.set(1, 1 + breathePet * 0.032 * (1 - petBlend * 0.5), 1);
+        const hopLift = Math.max(0, Math.sin(pPhase)) * 0.18 * petBlend;
+        rig.body.position.y = hopLift + joyHop;
+        rig.body.rotation.x = Math.cos(pPhase) * 0.18 * petBlend + atkLunge;
+        rig.body.scale.set(1 + atk * 0.08, 1 + breathePet * 0.032 * (1 - petBlend * 0.5), 1 + atk * 0.08);
         if (rig.backLeftLeg && rig.backRightLeg) {
-          const kick = hopLift > 0.03 ? -0.58 : 0.05;
+          const kick = hopLift > 0.03 || joyHop > 0.04 ? -0.58 : 0.05;
           rig.backLeftLeg.rotation.x = kick;
           rig.backRightLeg.rotation.x = kick;
         }
       } else if (rig.locomotion === 'swim') {
-        // Serpentine undulating swim glide with paddling legs & swaying tail
-        rig.body.position.y = 0.24 + Math.sin(pt * 3.1) * 0.08;
-        rig.body.rotation.y = Math.sin(pt * 3.8 + pPhase * 0.2) * 0.08 * (0.4 + petBlend);
-        rig.body.rotation.x = petBlend * 0.08;
-        if (rig.tail) rig.tail.rotation.y = Math.sin(pt * (5.2 + petBlend * 4.5)) * 0.42;
+        rig.body.position.y = 0.24 + Math.sin(pt * 3.1) * 0.08 + joyHop * 0.8;
+        rig.body.rotation.y = Math.sin(pt * 3.8 + pPhase * 0.2) * 0.09 * (0.4 + petBlend);
+        rig.body.rotation.x = petBlend * 0.08 + atkLunge * 0.6;
+        if (rig.tail) rig.tail.rotation.y = Math.sin(pt * (5.4 + petBlend * 4.5 + (rage ? 4 : 0))) * 0.44;
         if (rig.frontLeftLeg) rig.frontLeftLeg.rotation.x = sPet * 0.28;
         if (rig.frontRightLeg) rig.frontRightLeg.rotation.x = -sPet * 0.28;
         if (rig.backLeftLeg) rig.backLeftLeg.rotation.x = -sPet * 0.28;
         if (rig.backRightLeg) rig.backRightLeg.rotation.x = sPet * 0.28;
       } else if (rig.locomotion === 'crawler') {
-        // Grounded rapid leg scuttle + buzzing hindwing flutter when dashing
-        rig.body.position.y = 0.0;
-        rig.body.rotation.z = sPet * 0.04 * petBlend;
-        if (rig.frontLeftLeg) rig.frontLeftLeg.rotation.x = sPet * 0.35 * (0.2 + petBlend);
-        if (rig.backRightLeg) rig.backRightLeg.rotation.x = sPet * 0.35 * (0.2 + petBlend);
-        if (rig.frontRightLeg) rig.frontRightLeg.rotation.x = -sPet * 0.35 * (0.2 + petBlend);
-        if (rig.backLeftLeg) rig.backLeftLeg.rotation.x = -sPet * 0.35 * (0.2 + petBlend);
+        // True 6-legged alternating tripod scarab scuttle + buzzing wings!
+        rig.body.position.y = joyHop * 0.6;
+        rig.body.rotation.z = sPet * 0.045 * petBlend;
+        rig.body.rotation.x = atkLunge * 0.7;
+        const sc = sPet * 0.38 * (0.2 + petBlend);
+        if (rig.frontLeftLeg) rig.frontLeftLeg.rotation.x = sc;
+        if (rig.midRightLeg) rig.midRightLeg.rotation.x = sc;
+        if (rig.backLeftLeg) rig.backLeftLeg.rotation.x = sc;
+        if (rig.frontRightLeg) rig.frontRightLeg.rotation.x = -sc;
+        if (rig.midLeftLeg) rig.midLeftLeg.rotation.x = -sc;
+        if (rig.backRightLeg) rig.backRightLeg.rotation.x = -sc;
         if (rig.leftWing && rig.rightWing) {
-          const buzz = Math.sin(pt * 28) * 0.26 * petBlend;
+          const buzz = Math.sin(pt * (rage ? 38 : 28)) * (0.28 * petBlend + atk * 0.35);
           rig.leftWing.rotation.y = -buzz;
           rig.rightWing.rotation.y = buzz;
         }
       } else {
-        // Bird, butterfly/flutter & spirit: graceful floating/soaring with wingbeats & banking
+        // Bird, butterfly/flutter & spirit: soaring with wingbeats, banking & attack flare
         const baseLift = rig.locomotion === 'spirit' ? 0.56 : 0.62;
-        rig.body.position.y = baseLift + Math.sin(pt * (rig.locomotion === 'flutter' ? 6.4 : 4.2)) * 0.14;
-        rig.body.rotation.x = petBlend * 0.18 + Math.sin(pt * 3.0) * 0.04;
+        rig.body.position.y = baseLift + Math.sin(pt * (rig.locomotion === 'flutter' ? 6.4 : 4.2)) * 0.14 + joyHop * 0.8;
+        rig.body.rotation.x = petBlend * 0.18 + Math.sin(pt * 3.0) * 0.04 + atkLunge * 0.8;
         rig.body.rotation.z = Math.sin(pt * 2.8) * 0.09;
         if (rig.leftWing && rig.rightWing) {
-          const flapSpeed = rig.locomotion === 'flutter' ? 16 : 12 + petBlend * 4;
+          const flapSpeed = (rig.locomotion === 'flutter' ? 16 : 12 + petBlend * 4) * speedBoost;
           const flap = Math.sin(pt * flapSpeed) * (rig.locomotion === 'flutter' ? 0.72 : 0.58);
           rig.leftWing.rotation.y = -flap;
           rig.rightWing.rotation.y = flap;
         }
         if (rig.tail) rig.tail.rotation.x = Math.sin(pt * 4.5) * 0.16 - 0.08;
-        if (rig.orbitRingA) rig.orbitRingA.rotation.z = pt * 1.4;
-        if (rig.orbitRingB) rig.orbitRingB.rotation.z = -pt * 1.05;
+        if (rig.orbitRingA) rig.orbitRingA.rotation.z = pt * (1.5 + (rage ? 2.4 : 0) + atk * 3.0);
+        if (rig.orbitRingB) rig.orbitRingB.rotation.z = -pt * (1.1 + (rage ? 2.0 : 0) + atk * 2.5);
+      }
+
+      // Orbiting elemental crystal satellites (speed up with Overcharge readiness, attack, & Horde Rage!)
+      if (rig.wispGroup) {
+        const orbitSpeed = 1.6 + chg * 1.4 + (rage ? 3.2 : 0) + atk * 4.5;
+        rig.wispGroup.rotation.y = pt * orbitSpeed;
+        rig.wispGroup.position.y = 0.68 + Math.sin(pt * 3.6) * 0.1 + atk * 0.18;
+        const satScale = 1 + atk * 0.35 + (rage ? 0.18 : 0);
+        rig.wispGroup.scale.setScalar(satScale);
+      }
+
+      // Ground glowing rune aura ring
+      if (rig.auraRing && rig.auraMat) {
+        const pulse = Math.sin(pt * (rage ? 9 : 3.4)) * 0.08;
+        const scale = 1 + atk * 0.55 + chg * 0.12 + pulse + (rage ? 0.22 : 0);
+        rig.auraRing.scale.setScalar(scale);
+        rig.auraRing.rotation.z = pt * (rage ? 2.2 : 0.6);
+        rig.auraMat.color.set(rage ? 0xff6b3d : c.shiny ? 0xffe47a : ELEMENT_META[c.def.element].color);
+        rig.auraMat.opacity = Math.min(0.92, (rage ? 0.62 : 0.28 + chg * 0.16) + atk * 0.42);
+      }
+
+      // Flare emissive rune & crystal materials during attacks, Overcharge charge, and Horde Rage
+      if (rig.emissiveMats && rig.baseEmissiveIntensities) {
+        const mult = 1 + atk * 2.2 + chg * 0.45 + (rage ? 1.15 : 0);
+        for (let m = 0; m < rig.emissiveMats.length; m++) {
+          rig.emissiveMats[m].emissiveIntensity = rig.baseEmissiveIntensities[m] * mult;
+        }
       }
     }
     for (const [k, rig] of this.companionRigs) {
       if (!aliveCompKeys.has(k)) {
         this.scene.remove(rig.root);
         this.companionRigs.delete(k);
-      }
-    }
-
-    // Orbiting Bastion Shields
-    if (state.shields.length > 0 && state.shields[0].evolved !== this.shieldEvolvedState) {
-      for (const s of this.shieldPool) this.scene.remove(s);
-      this.shieldPool = [];
-      this.shieldEvolvedState = state.shields[0].evolved;
-    }
-    while (this.shieldPool.length < state.shields.length) {
-      const s = createBastionShield3D(state.shields[0]?.evolved ?? false);
-      this.scene.add(s);
-      this.shieldPool.push(s);
-    }
-    for (let i = 0; i < this.shieldPool.length; i++) {
-      const mesh = this.shieldPool[i];
-      if (i < state.shields.length) {
-        const sh = state.shields[i];
-        const sx = sh.x * WORLD_SCALE;
-        const sz = sh.y * WORLD_SCALE;
-        mesh.visible = true;
-        mesh.position.set(sx, groundHeightAt(sx, sz) + 1.1, sz);
-        mesh.rotation.y = -sh.angle + Math.PI / 2;
-      } else {
-        mesh.visible = false;
       }
     }
 
@@ -1913,12 +1937,29 @@ export class WorldRenderer3D {
       const x = pk.x * WORLD_SCALE;
       const z = pk.y * WORLD_SCALE;
       const y = groundHeightAt(x, z);
-      const bob = pk.kind === 'chest' ? 0 : 0.45 + Math.sin(state.elapsedTime * 5 + x * 2) * 0.14;
+      const isGroundedBeacon = pk.kind === 'chest' || pk.kind === 'gear';
+      const bob = isGroundedBeacon
+        ? 0
+        : pk.kind === 'gem' || pk.kind === 'stone' || pk.kind === 'crystal'
+          ? 0.62 + Math.sin(state.elapsedTime * 4.2 + x * 2) * 0.16
+          : 0.45 + Math.sin(state.elapsedTime * 5 + x * 2) * 0.14;
       m.position.set(x, y + bob, z);
-      if (pk.kind !== 'chest') {
-        m.rotation.y = state.elapsedTime * (pk.kind === 'gold' ? 4 : 2.2) + x;
-      } else if (m.userData.spinRune) {
-        (m.userData.spinRune as THREE.Object3D).rotation.z = state.elapsedTime * 0.95;
+      if (!isGroundedBeacon) {
+        m.rotation.y = state.elapsedTime * (pk.kind === 'gold' ? 4 : pk.kind === 'gem' ? 2.8 : 2.2) + x;
+      } else {
+        if (m.userData.spinRune) {
+          (m.userData.spinRune as THREE.Object3D).rotation.z = state.elapsedTime * 0.95;
+        }
+        if (m.userData.spinCore) {
+          const core = m.userData.spinCore as THREE.Object3D;
+          core.rotation.y = state.elapsedTime * 2.2;
+          core.position.y = 0.92 + Math.sin(state.elapsedTime * 3.8 + x) * 0.12;
+        }
+        if (m.userData.spinRing) {
+          const rg = m.userData.spinRing as THREE.Object3D;
+          rg.rotation.y = -state.elapsedTime * 1.4;
+          rg.position.y = 0.92 + Math.sin(state.elapsedTime * 3.8 + x) * 0.12;
+        }
       }
     }
     for (const [ref, m] of this.pickupMeshes) {
@@ -2204,6 +2245,44 @@ export class WorldRenderer3D {
         ctx.lineWidth = 1;
         ctx.fillRect(sx - 3.4, sy - 2.6, 6.8, 5.2);
         ctx.strokeRect(sx - 3.4, sy - 2.6, 6.8, 5.2);
+      } else if (pk.kind === 'gear') {
+        ctx.strokeStyle = pk.color;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4.2 + pulse * 2.0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = pk.color;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 3.6);
+        ctx.lineTo(sx + 3.2, sy);
+        ctx.lineTo(sx, sy + 3.6);
+        ctx.lineTo(sx - 3.2, sy);
+        ctx.closePath();
+        ctx.fill();
+      } else if (pk.kind === 'gem') {
+        ctx.fillStyle = pk.color;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 3.2);
+        ctx.lineTo(sx + 2.8, sy);
+        ctx.lineTo(sx, sy + 3.2);
+        ctx.lineTo(sx - 2.8, sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (pk.kind === 'stone') {
+        ctx.fillStyle = pk.color;
+        ctx.fillRect(sx - 2.2, sy - 2.2, 4.4, 4.4);
+      } else if (pk.kind === 'crystal') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 2.8);
+        ctx.lineTo(sx + 2.1, sy);
+        ctx.lineTo(sx, sy + 2.8);
+        ctx.lineTo(sx - 2.1, sy);
+        ctx.closePath();
+        ctx.fill();
       } else if (pk.kind === 'berry') {
         ctx.fillStyle = '#ff6b8b';
         ctx.beginPath();

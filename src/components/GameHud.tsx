@@ -13,6 +13,7 @@ import {
   Skull,
   AlertTriangle,
   Diamond,
+  Zap,
 } from 'lucide-react';
 import {
   ELEMENT_META,
@@ -59,6 +60,8 @@ export function GameHud({
   const hpPct = Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100);
   const bossPct = Math.min(100, (snap.bossHp / Math.max(1, snap.bossMaxHp)) * 100);
   const elitePct = Math.min(100, (snap.eliteHp / Math.max(1, snap.eliteMaxHp)) * 100);
+  const ragePct = Math.min(100, (snap.hordeRage / Math.max(1, snap.hordeRageMax)) * 100);
+  const rageActive = snap.hordeRageActive;
   const [minimapWide, setMinimapWide] = useState(false);
 
   // Smooth delayed damage trail behind instant boss/elite HP drops
@@ -128,6 +131,17 @@ export function GameHud({
           </div>
           <div className="h-1.5 bg-[#0a1410] rounded-full overflow-hidden mt-1">
             <div className="h-full bg-[#68e0b0]" style={{ width: `${xpPct}%` }} />
+          </div>
+          <div className="h-1.5 bg-[#0a1410] rounded-full overflow-hidden mt-1">
+            <div
+              className="h-full transition-all duration-100"
+              style={{
+                width: `${ragePct}%`,
+                background: rageActive
+                  ? 'linear-gradient(90deg, #dc2626 0%, #ff5722 60%, #ffe066 100%)'
+                  : 'linear-gradient(90deg, #9a3412 0%, #f59e0b 100%)',
+              }}
+            />
           </div>
         </div>
         <div className="text-sm font-mono-nums text-[#dfd3b8] leading-snug">
@@ -263,6 +277,18 @@ export function GameHud({
             </span>
           </button>
         </div>
+
+        {/* Horde Rage Active Screen-Edge Overdrive Vignette */}
+        {!snap.warning && rageActive && (
+          <div
+            key={`rage_vig_${snap.hordeRageCount}`}
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-10 animate-pulse"
+            style={{
+              boxShadow: 'inset 0 0 95px rgba(255, 87, 34, 0.28), inset 0 0 36px rgba(255, 200, 64, 0.16)',
+            }}
+          />
+        )}
 
         {/* Dramatic Screen-Edge Encounter Warning Vignette */}
         {snap.warning && (
@@ -524,6 +550,56 @@ export function GameHud({
           </div>
 
           <div className="flex flex-col gap-2">
+            {/* Active Horde Rage Meter (fills on monster defeats; boosts companion ATK SPD & drop rates) */}
+            <div
+              key={rageActive ? `rage_on_${snap.hordeRageCount}` : 'rage_off'}
+              className={`w-[280px] sm:w-[348px] md:w-[412px] rounded-lg px-3 py-1.5 border backdrop-blur-md transition-all ${
+                rageActive
+                  ? 'bg-[#2a0c0c]/88 border-[#ff6b3d]/85 shadow-[0_0_24px_rgba(255,87,34,0.48)]'
+                  : 'bg-[#0b1310]/82 border-[#d9a043]/40 shadow-lg'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] md:text-xs leading-none mb-1.5">
+                <span
+                  className={`flex items-center gap-1.5 font-display font-bold uppercase tracking-[0.12em] ${
+                    rageActive ? 'text-[#ffe066] animate-pulse' : 'text-[#f2be68]'
+                  }`}
+                >
+                  <Flame className={`w-3.5 h-3.5 ${rageActive ? 'text-[#ff6b3d]' : 'text-[#f59e0b]'}`} />
+                  {rageActive ? 'Horde Rage!' : 'Horde Rage'}
+                </span>
+                <span className="flex items-center gap-2 font-mono-nums font-bold">
+                  <span
+                    className={`hidden sm:inline-flex items-center gap-1 text-[10px] md:text-[11px] ${
+                      rageActive ? 'text-[#ffd966]' : 'text-[#c4b494]'
+                    }`}
+                  >
+                    <Zap className="w-3 h-3" />
+                    {rageActive ? '2× PET SPD · 2× DROPS' : 'MAX: 2× SPD & DROPS'}
+                  </span>
+                  <span className={rageActive ? 'text-[#fff3c4]' : 'text-[#f5d58e]'}>
+                    {rageActive ? `${snap.hordeRageTimer.toFixed(1)}s` : `${Math.round(ragePct)}%`}
+                  </span>
+                </span>
+              </div>
+              <div className="relative h-2.5 md:h-3 rounded-full bg-[#070b0a] border border-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-100"
+                  style={{
+                    width: `${ragePct}%`,
+                    background: rageActive
+                      ? 'linear-gradient(90deg, #b91c1c 0%, #ff5722 50%, #fde047 100%)'
+                      : 'linear-gradient(90deg, #9a3412 0%, #ea580c 45%, #fbbf24 100%)',
+                    boxShadow: rageActive ? '0 0 12px rgba(255, 115, 36, 0.8)' : undefined,
+                  }}
+                />
+                {/* Quarter-charge notches */}
+                <div className="absolute inset-y-0 left-[25%] w-px bg-[#070b0a]/75" />
+                <div className="absolute inset-y-0 left-[50%] w-px bg-[#070b0a]/75" />
+                <div className="absolute inset-y-0 left-[75%] w-px bg-[#070b0a]/75" />
+              </div>
+            </div>
+
             {/* HP Bar + Dash Meter */}
             <div className="flex items-center gap-2.5">
               <div className="w-52 sm:w-64 md:w-80 h-6 md:h-7 rounded-lg bg-[#0a1410]/90 border border-[#d9a043]/45 overflow-hidden relative shadow-lg">

@@ -17,7 +17,6 @@ interface OverlaysProps {
   snap: HudSnapshot;
   onSelectUpgrade: (uid: string) => void;
   onReroll: () => void;
-  onToggleAutoPick: () => void;
   onCloseChest: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -75,7 +74,6 @@ export function Overlays({
   snap,
   onSelectUpgrade,
   onReroll,
-  onToggleAutoPick,
   onCloseChest,
   onResume,
   onRestart,
@@ -147,16 +145,6 @@ export function Overlays({
             </div>
 
             <div className="flex items-center justify-center md:justify-end gap-2.5 shrink-0">
-              <button
-                onClick={onToggleAutoPick}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer border transition-all whitespace-nowrap ${
-                  snap.autoPick
-                    ? 'bg-[#214533] border-[#6ee09a]/80 text-[#dcffe9] shadow-[0_0_16px_rgba(110,224,154,0.22)]'
-                    : 'lumanto-btn-ghost'
-                }`}
-              >
-                Auto-Pick: {snap.autoPick ? 'On' : 'Off'}
-              </button>
               <button
                 onClick={onReroll}
                 disabled={snap.rerollsLeft <= 0}
@@ -456,6 +444,7 @@ export function Overlays({
   if (snap.mode === 'CHEST' && snap.chestReward) {
     const reward = snap.chestReward;
     const found = reward.discoveredCreature ? getCreatureById(reward.discoveredCreature.id) : null;
+    const dupFound = reward.duplicateCreature ? getCreatureById(reward.duplicateCreature.id) : null;
     return (
       <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d0a]/78 backdrop-blur-sm pointer-events-auto">
         <motion.div
@@ -524,6 +513,21 @@ export function Overlays({
                 </div>
                 <div className="font-display text-base font-bold text-[#f8ecd2]">{found.name}</div>
                 <div className="text-xs text-[#9ce0b5]">{found.bonusLabel}</div>
+              </div>
+            </div>
+          )}
+
+          {dupFound && reward.duplicateCreature && (
+            <div className="w-full rounded-xl p-3.5 bg-[#0e2230] border border-[#38bdf8]/55 flex items-center gap-3 text-left">
+              <CreatureCanvasIcon creatureId={dupFound.id} shiny={reward.duplicateCreature.shiny} size={48} />
+              <div>
+                <div className="text-xs font-semibold text-[#7fe3ff] flex items-center gap-1">
+                  <span>Duplicate Spirit Drop ×{reward.duplicateCreature.count}</span>
+                </div>
+                <div className="font-display text-base font-bold text-[#f8ecd2]">{dupFound.name}</div>
+                <div className="text-xs font-mono-nums text-[#fde68a]">
+                  Feed in Companions for +{reward.duplicateCreature.xpValue} XP
+                </div>
               </div>
             </div>
           )}
@@ -654,11 +658,14 @@ export function Overlays({
                 +{sum.stonesEarned.rough} Rough · +{sum.stonesEarned.cut} Cut · +{sum.stonesEarned.pure} Pure
               </span>
             </div>
-            {(sum.gearFound.length > 0 || sum.gemsFound.length > 0) && (
+            {(sum.gearFound.length > 0 || sum.gemsFound.length > 0 || (sum.duplicateDrops?.length ?? 0) > 0) && (
               <div className="flex items-center justify-between text-xs font-mono-nums text-[#b8e0c7] pt-1 border-t border-white/10">
                 <span>Loot Stashed</span>
                 <span>
                   {sum.gearFound.length} Gear · {sum.gemsFound.length} {sum.gemsFound.length === 1 ? 'Gem' : 'Gems'}
+                  {(sum.duplicateDrops?.length ?? 0) > 0
+                    ? ` · ${sum.duplicateDrops!.reduce((s, d) => s + d.count, 0)} Dupes`
+                    : ''}
                 </span>
               </div>
             )}

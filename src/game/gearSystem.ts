@@ -520,3 +520,55 @@ export function canFuseGems(gemBag: GemItem[], type: GemType, tier: number): boo
   if (tier >= GEM_MAX_TIER) return false;
   return gemBag.filter((g) => g.type === type && g.tier === tier).length >= 3;
 }
+
+export interface HeroVisualMods {
+  weaponRarity?: GearRarity;
+  shieldRarity?: GearRarity;
+  gemColor?: string;
+  gemTier?: number;
+  weaponGemColors?: string[];
+  hordeRage?: boolean;
+  overcharge?: boolean;
+}
+
+export function computeHeroVisualMods(
+  save: PersistentSave,
+  hordeRage = false,
+  overcharge = false
+): HeroVisualMods {
+  const weaponUid = save.equippedGear.weapon;
+  const weaponItem = weaponUid ? save.gearBag.find((g) => g.uid === weaponUid) : undefined;
+  const armorUid = save.equippedGear.armor;
+  const armorItem = armorUid ? save.gearBag.find((g) => g.uid === armorUid) : undefined;
+  const helmUid = save.equippedGear.helm;
+  const helmItem = helmUid ? save.gearBag.find((g) => g.uid === helmUid) : undefined;
+
+  let bestGem: GemItem | undefined;
+  const weaponGems = weaponItem ? weaponItem.sockets.filter((g): g is GemItem => g !== null) : [];
+  const weaponGemColors = weaponGems.map((g) => GEM_META[g.type].color);
+
+  if (weaponGems.length > 0) {
+    for (const g of weaponGems) {
+      if (!bestGem || g.tier > bestGem.tier) bestGem = g;
+    }
+  } else {
+    for (const uid of Object.values(save.equippedGear)) {
+      if (!uid) continue;
+      const item = save.gearBag.find((g) => g.uid === uid);
+      if (!item) continue;
+      for (const g of item.sockets) {
+        if (g && (!bestGem || g.tier > bestGem.tier)) bestGem = g;
+      }
+    }
+  }
+
+  return {
+    weaponRarity: weaponItem?.rarity,
+    shieldRarity: armorItem?.rarity ?? helmItem?.rarity ?? weaponItem?.rarity,
+    gemColor: bestGem ? GEM_META[bestGem.type].color : undefined,
+    gemTier: bestGem?.tier,
+    weaponGemColors: weaponGemColors.length > 0 ? weaponGemColors : undefined,
+    hordeRage,
+    overcharge,
+  };
+}

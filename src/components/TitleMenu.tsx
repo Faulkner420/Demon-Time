@@ -20,17 +20,17 @@ import {
   SlidersHorizontal,
   ArrowUpRight,
   ChevronRight,
+  Save,
+  Cloud,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import {
   ASSETS,
   BIOMES,
-  CREATURES,
   ELEMENT_META,
-  HEROES,
   RARITY_META,
   getCreatureById,
   getHeroById,
-  getMoveById,
 } from '../game/data';
 import {
   MAX_EQUIPPED_RELICS,
@@ -39,7 +39,8 @@ import {
   sanitizeEquippedRelics,
 } from '../game/achievements';
 import { getClaimableBestiaryCount } from '../game/bestiary';
-import { ensureDailyBounties } from '../game/gearSystem';
+import { computeHeroVisualMods, ensureDailyBounties } from '../game/gearSystem';
+import { getCompanionLevel } from '../game/storage';
 import type {
   BiomeId,
   DifficultyMode,
@@ -53,7 +54,11 @@ import { GearBagPanel } from './GearBagPanel';
 import { ForgeGemsPanel } from './ForgeGemsPanel';
 import { AchievementsRelicsPanel, type AchievementsSubTab } from './AchievementsRelicsPanel';
 import { BestiaryPanel } from './BestiaryPanel';
+import { CompanionsPanel } from './CompanionsPanel';
+import { HeroesPanel } from './HeroesPanel';
+import { PlayHeroStage3D } from './PlayHeroStage3D';
 import { AudioSettingsPopover } from './AudioSettingsPopover';
+import { SaveBackupPopover } from './SaveBackupPopover';
 
 interface TitleMenuProps {
   save: PersistentSave;
@@ -62,6 +67,8 @@ interface TitleMenuProps {
   onToggleMute: () => void;
   onUnlockAudio?: () => void;
   onPreviewSfx?: () => void;
+  cloudUser?: User | null;
+  authReady?: boolean;
 }
 
 function formatTime(sec: number): string {
@@ -77,11 +84,14 @@ export function TitleMenu({
   onToggleMute,
   onUnlockAudio,
   onPreviewSfx,
+  cloudUser = null,
+  authReady = false,
 }: TitleMenuProps) {
   const [tab, setTab] = useState<MenuTab>('play');
   const [forgeTargetUid, setForgeTargetUid] = useState<string | undefined>(undefined);
   const [achInitialSubTab, setAchInitialSubTab] = useState<AchievementsSubTab>('achievements');
   const [audioOpen, setAudioOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
 
   const selectedHero = getHeroById(save.selectedHero);
   const selectedBiome = BIOMES.find((b) => b.id === save.selectedBiome) ?? BIOMES[0];
@@ -91,39 +101,6 @@ export function TitleMenu({
   const claimableAchievements = getClaimableAchievementCount(save);
   const claimableBestiary = getClaimableBestiaryCount(save);
   const equippedRelicIds = sanitizeEquippedRelics(save);
-
-  const handleSelectHero = (heroId: HeroId) => {
-    const hero = getHeroById(heroId);
-    if (save.unlockedHeroes.includes(heroId)) {
-      onUpdateSave((prev) => ({ ...prev, selectedHero: heroId }));
-    } else if (save.essence >= hero.unlockCost) {
-      onUpdateSave((prev) => ({
-        ...prev,
-        essence: prev.essence - hero.unlockCost,
-        unlockedHeroes: [...prev.unlockedHeroes, heroId],
-        selectedHero: heroId,
-      }));
-    }
-  };
-
-  const handleToggleCreature = (cid: string) => {
-    const creature = getCreatureById(cid);
-    if (!save.unlockedCreatures.includes(cid)) {
-      if (save.essence >= creature.unlockCost) {
-        onUpdateSave((prev) => ({
-          ...prev,
-          essence: prev.essence - creature.unlockCost,
-          unlockedCreatures: [...prev.unlockedCreatures, cid],
-          equippedCreatures: [cid],
-        }));
-      }
-      return;
-    }
-    onUpdateSave((prev) => ({
-      ...prev,
-      equippedCreatures: [cid],
-    }));
-  };
 
   const handleOpenForge = (gearUid?: string) => {
     setForgeTargetUid(gearUid);
@@ -141,9 +118,17 @@ export function TitleMenu({
     { id: 'bestiary' as MenuTab, label: 'Bestiary', icon: BookOpen, badge: claimableBestiary },
   ];
 
-  const activeCreatureId = save.equippedCreatures[0] ?? 'capy_sage';
-  const activeCreature = getCreatureById(activeCreatureId);
-  const activeCreatureShiny = save.shinyCreatures.includes(activeCreatureId);
+  const maxCompSlots = save.secondCompanionUnlocked ? 2 : 1;
+  const activeCompanionIds = (save.equippedCreatures.length > 0 ? save.equippedCreatures : ['capy_sage']).slice(0, maxCompSlots);
+  const activeCompanionList = activeCompanionIds.map((id) => ({
+    def: getCreatureById(id),
+    shiny: save.shinyCreatures.includes(id),
+    level: getCompanionLevel(save, id),
+  }));
+  const activeCreatureId = activeCompanionIds[0] ?? 'capy_sage';
+  const activeCreature = activeCompanionList[0].def;
+  const activeCreatureShiny = activeCompanionList[0].shiny;
+  const heroVisualMods = computeHeroVisualMods(save);
 
   return (
     <div className="fixed inset-0 z-20 flex flex-col overflow-hidden pointer-events-auto bg-[#06090d]">
@@ -227,9 +212,31 @@ export function TitleMenu({
           </div>
           <button
             type="button"
+            data-backup-trigger="true"
+            onClick={() => {
+              setAudioOpen(false);
+              setBackupOpen((o) => !o);
+            }}
+            aria-label="Open cloud save and backup"
+            aria-expanded={backupOpen}
+            title="Cloud Save & JSON Backup"
+            className={`relative p-2 rounded-lg cursor-pointer transition-colors border ${
+              backupOpen
+                ? 'bg-white/15 text-[#fbbf24] border-[#fbbf24]/50'
+                : 'lumanto-btn-ghost'
+            }`}
+          >
+            {cloudUser ? <Cloud className="w-4 h-4 text-[#34d399]" /> : <Save className="w-4 h-4" />}
+            {cloudUser && (
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#34d399] shadow-[0_0_8px_#34d399]" />
+            )}
+          </button>
+          <button
+            type="button"
             data-audio-trigger="true"
             onClick={() => {
               onUnlockAudio?.();
+              setBackupOpen(false);
               setAudioOpen((o) => !o);
             }}
             aria-label="Open audio settings"
@@ -258,6 +265,16 @@ export function TitleMenu({
             onToggleMute={onToggleMute}
             onUnlockAudio={onUnlockAudio}
             onPreviewSfx={onPreviewSfx}
+            onOpenBackup={() => setBackupOpen(true)}
+          />
+          <SaveBackupPopover
+            open={backupOpen}
+            onClose={() => setBackupOpen(false)}
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onRestoreSave={(restored) => onUpdateSave(() => restored)}
+            cloudUser={cloudUser}
+            authReady={authReady}
           />
         </div>
       </header>
@@ -279,29 +296,24 @@ export function TitleMenu({
                 <section className="lg:col-span-5 lumanto-panel rounded-xl overflow-hidden flex flex-col justify-between">
                   {/* Full-Bleed Hero Banner with Scrim */}
                   <div>
-                    <div className="relative h-60 sm:h-64 w-full overflow-hidden bg-[#0a0f15]">
-                      {selectedHero.portraitUrl ? (
-                        <img
-                          src={selectedHero.portraitUrl}
-                          alt={`${selectedHero.name} the ${selectedHero.title}`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover object-top scale-[1.03] transition-transform duration-700"
-                        />
-                      ) : (
-                        <div
-                          className="w-full h-full flex items-center justify-center"
-                          style={{ background: `linear-gradient(135deg, ${selectedHero.cloakColor}, #070b10)` }}
-                        >
-                          <ElementIcon element={selectedHero.primaryElement} className="w-16 h-16" />
-                        </div>
-                      )}
+                    <div className="relative h-64 sm:h-72 w-full overflow-hidden bg-[#06090e]">
+                      <PlayHeroStage3D
+                        hero={selectedHero}
+                        forgeLevel={save.forgeLevel}
+                        forgeElement={save.forgeElement}
+                        visualMods={heroVisualMods}
+                        companions={activeCompanionList}
+                      />
                       <div
-                        className="absolute inset-0"
+                        className="pointer-events-none absolute inset-0"
                         style={{
                           background:
-                            'linear-gradient(180deg, rgba(6,9,13,0.18) 0%, rgba(6,9,13,0.08) 38%, rgba(8,12,17,0.86) 80%, rgba(8,12,17,1) 100%)',
+                            'linear-gradient(180deg, rgba(6,9,13,0.12) 0%, rgba(6,9,13,0.0) 45%, rgba(8,12,17,0.72) 84%, rgba(8,12,17,1) 100%)',
                         }}
                       />
+                      <div className="pointer-events-none absolute top-4 left-4 text-[10px] font-mono-nums text-slate-300/85 px-2 py-0.5 rounded bg-black/45 border border-white/10">
+                        360° Live Squad
+                      </div>
 
                       <button
                         type="button"
@@ -337,38 +349,60 @@ export function TitleMenu({
 
                       {/* Clean Hairline Loadout Rows */}
                       <div className="space-y-4 pt-4 border-t border-white/[0.08]">
-                        {/* Companion Pet */}
+                        {/* Active Companion Squad */}
                         <div>
                           <div className="flex items-center justify-between text-xs mb-2">
-                            <span className="font-medium text-slate-300">Companion</span>
+                            <span className="font-medium text-slate-300">
+                              {activeCompanionList.length > 1 ? 'Active Companions (2)' : 'Companion'}
+                            </span>
                             <button
                               type="button"
                               onClick={() => setTab('creatures')}
                               className="text-slate-400 hover:text-[#fbbf24] transition-colors inline-flex items-center gap-0.5 cursor-pointer"
                             >
-                              <span>Switch</span>
+                              <span>{save.secondCompanionUnlocked ? 'Manage' : 'Switch / Unlock Slot 2'}</span>
                               <ChevronRight className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setTab('creatures')}
-                            className="w-full flex items-center gap-3.5 p-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/20 transition-all text-left cursor-pointer"
-                          >
-                            <CreatureCanvasIcon creatureId={activeCreatureId} shiny={activeCreatureShiny} size={46} />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
-                                <span>{activeCreature.name}</span>
-                                {activeCreatureShiny && <Star className="w-3.5 h-3.5 text-[#fbbf24] fill-[#fbbf24]" />}
-                                <span className="ml-auto text-[11px] font-mono-nums font-medium text-[#34d399]">
-                                  {activeCreature.bonusLabel}
-                                </span>
-                              </div>
-                              <div className="text-xs text-slate-400 truncate mt-0.5">
-                                {activeCreature.attackName} · {activeCreature.abilityDescription}
-                              </div>
-                            </div>
-                          </button>
+                          <div className="space-y-2">
+                            {activeCompanionList.map((entry, idx) => (
+                              <button
+                                key={`${entry.def.id}_${idx}`}
+                                type="button"
+                                onClick={() => setTab('creatures')}
+                                className="w-full flex items-center gap-3.5 p-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/20 transition-all text-left cursor-pointer"
+                              >
+                                <div
+                                  className="relative w-11 h-11 rounded-lg flex items-center justify-center shrink-0 border border-white/10 overflow-hidden"
+                                  style={{
+                                    background: `radial-gradient(ellipse 80% 70% at 50% 25%, ${
+                                      entry.shiny ? entry.def.shinyAccentColor : ELEMENT_META[entry.def.element].color
+                                    }44 0%, rgba(10,16,24,0.94) 70%, rgba(5,8,12,0.98) 100%)`,
+                                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -6px 12px rgba(0,0,0,0.65)',
+                                  }}
+                                >
+                                  <div className="drop-shadow-[0_6px_8px_rgba(0,0,0,0.85)]">
+                                    <CreatureCanvasIcon creatureId={entry.def.id} shiny={entry.shiny} size={38} />
+                                  </div>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                                    <span>{entry.def.name}</span>
+                                    <span className="text-[10px] font-mono-nums text-[#fbbf24]">
+                                      Lv.{entry.level}
+                                    </span>
+                                    {entry.shiny && <Star className="w-3.5 h-3.5 text-[#fbbf24] fill-[#fbbf24]" />}
+                                    <span className="ml-auto text-[11px] font-mono-nums font-medium text-[#34d399]">
+                                      {entry.def.bonusLabel}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-slate-400 truncate mt-0.5">
+                                    {entry.def.attackName} · {entry.def.abilityDescription}
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
                         </div>
 
                         {/* Active Relics (3 Minimal Slots) */}
@@ -606,187 +640,11 @@ export function TitleMenu({
             )}
 
             {tab === 'heroes' && (
-              <motion.div
-                key="heroes"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="lumanto-panel rounded-xl p-6 md:p-7"
-              >
-                <div className="flex flex-wrap items-end justify-between gap-4 pb-5 mb-6 border-b border-white/[0.08]">
-                  <div>
-                    <h2 className="font-display text-3xl font-extrabold tracking-tight text-white">Hooded Heroes</h2>
-                    <p className="text-sm text-slate-400 mt-1">
-                      Each hero begins with a signature elemental move and distinct combat profile.
-                    </p>
-                  </div>
-                  <div className="text-sm font-mono-nums text-[#fbbf24] font-semibold">
-                    {save.essence.toLocaleString()} Essence available
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {HEROES.map((hero) => {
-                    const unlocked = save.unlockedHeroes.includes(hero.id);
-                    const selected = save.selectedHero === hero.id;
-                    const move = getMoveById(hero.startingMoveId);
-                    const canBuy = !unlocked && save.essence >= hero.unlockCost;
-
-                    return (
-                      <div
-                        key={hero.id}
-                        className={`rounded-xl overflow-hidden border flex flex-col transition-all ${
-                          selected
-                            ? 'border-[#fbbf24] bg-[#101822]/95 shadow-[0_12px_32px_rgba(245,158,11,0.16)]'
-                            : 'lumanto-card'
-                        }`}
-                      >
-                        <div className="relative h-48 bg-[#080d12] overflow-hidden">
-                          {hero.portraitUrl ? (
-                            <img
-                              src={hero.portraitUrl}
-                              alt={`${hero.name} the ${hero.title}`}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover object-top"
-                            />
-                          ) : (
-                            <div
-                              className="w-full h-full flex items-center justify-center"
-                              style={{ background: `radial-gradient(circle, ${hero.cloakColor}, #070b10)` }}
-                            >
-                              <ElementIcon element={hero.primaryElement} className="w-16 h-16" />
-                            </div>
-                          )}
-                          <div className="absolute inset-0 bg-gradient-to-t from-[#0b1017] via-[#0b1017]/20 to-transparent" />
-                          <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between">
-                            <div>
-                              <div className="text-xs font-medium text-[#fbbf24]">
-                                {hero.title} · {ELEMENT_META[hero.primaryElement].name}
-                              </div>
-                              <div className="font-display text-2xl font-bold text-white tracking-tight">
-                                {hero.name}
-                              </div>
-                            </div>
-                            <ElementIcon element={hero.primaryElement} className="w-5 h-5" />
-                          </div>
-                        </div>
-
-                        <div className="p-4 flex-1 flex flex-col justify-between gap-4">
-                          <div className="space-y-3">
-                            <p className="text-xs text-slate-400 leading-relaxed">{hero.description}</p>
-                            <div className="text-xs text-slate-300">
-                              Signature: <span className="font-semibold text-white">{move.name}</span>
-                            </div>
-                            <div className="grid grid-cols-3 gap-2 text-xs font-mono-nums text-slate-300 pt-2.5 border-t border-white/[0.08]">
-                              <span>HP {hero.stats.maxHp}</span>
-                              <span>SPD {hero.stats.moveSpeed}</span>
-                              <span>CRT {Math.round(hero.stats.critChance * 100)}%</span>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleSelectHero(hero.id)}
-                            disabled={!unlocked && !canBuy}
-                            className={`w-full py-2.5 px-4 rounded-lg text-xs font-bold tracking-wide cursor-pointer ${
-                              selected
-                                ? 'bg-white text-slate-950'
-                                : unlocked
-                                  ? 'lumanto-btn-ghost'
-                                  : 'lumanto-btn-primary dt-cut-sm'
-                            }`}
-                          >
-                            {selected
-                              ? 'Selected'
-                              : unlocked
-                                ? 'Select Hero'
-                                : `Unlock · ${hero.unlockCost} Essence`}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </motion.div>
+              <HeroesPanel key="heroes" save={save} onUpdateSave={onUpdateSave} />
             )}
 
             {tab === 'creatures' && (
-              <motion.div
-                key="creatures"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="lumanto-panel rounded-xl p-6 md:p-7"
-              >
-                <div className="flex flex-wrap items-end justify-between gap-4 pb-5 mb-6 border-b border-white/[0.08]">
-                  <div>
-                    <h2 className="font-display text-3xl font-extrabold tracking-tight text-white">Companions</h2>
-                    <p className="text-sm text-slate-400 mt-1">
-                      Deploy one companion into battle. Every companion brings a unique ability and gathers loot automatically.
-                    </p>
-                  </div>
-                  <div className="text-xs font-mono-nums text-slate-300">
-                    {save.unlockedCreatures.length}/{CREATURES.length} Tamed · <span className="text-[#fbbf24]">{save.shinyCreatures.length} Shiny</span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
-                  {CREATURES.map((creature) => {
-                    const unlocked = save.unlockedCreatures.includes(creature.id);
-                    const equipped = save.equippedCreatures[0] === creature.id;
-                    const shiny = save.shinyCreatures.includes(creature.id);
-                    const rarity = RARITY_META[creature.rarity];
-                    const canBuy = !unlocked && save.essence >= creature.unlockCost;
-
-                    return (
-                      <button
-                        key={creature.id}
-                        type="button"
-                        onClick={() => handleToggleCreature(creature.id)}
-                        disabled={!unlocked && !canBuy}
-                        className={`rounded-xl p-3.5 border text-left flex flex-col items-center gap-2.5 transition-all ${
-                          equipped
-                            ? 'bg-[#111b24]/95 border-[#fbbf24] shadow-[0_8px_28px_rgba(245,158,11,0.18)] cursor-pointer'
-                            : unlocked
-                              ? 'lumanto-card lumanto-card-interactive cursor-pointer'
-                              : canBuy
-                                ? 'lumanto-card lumanto-card-interactive opacity-85 cursor-pointer'
-                                : 'bg-white/[0.02] border-white/[0.05] opacity-50 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="w-full flex items-center justify-between text-[11px] font-medium">
-                          <span style={{ color: rarity.color }}>{creature.rarity}</span>
-                          <ElementIcon element={creature.element} className="w-3.5 h-3.5" />
-                        </div>
-                        <CreatureCanvasIcon creatureId={creature.id} shiny={shiny} size={58} />
-                        <div className="text-center w-full">
-                          <div className="font-display text-base font-bold text-white flex items-center justify-center gap-1">
-                            <span>{creature.name}</span>
-                            {shiny && <Star className="w-3.5 h-3.5 text-[#fbbf24] fill-[#fbbf24]" />}
-                          </div>
-                          <div className="text-[11px] text-slate-400">{creature.species}</div>
-                          <div className="text-[11px] font-mono-nums text-[#34d399] mt-1">{creature.bonusLabel}</div>
-                          <div className="text-[11px] text-slate-400 leading-snug mt-1">
-                            <span className="text-slate-200 font-medium">{creature.attackName}:</span>{' '}
-                            {creature.abilityDescription}
-                          </div>
-                        </div>
-                        <div className="w-full pt-2.5 border-t border-white/[0.08] text-center text-xs font-semibold mt-auto">
-                          {equipped ? (
-                            <span className="text-[#fbbf24]">Equipped</span>
-                          ) : unlocked ? (
-                            <span className="text-slate-300">Equip</span>
-                          ) : (
-                            <span className="text-[#fbbf24] font-mono-nums">{creature.unlockCost} Essence</span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </motion.div>
+              <CompanionsPanel key="creatures" save={save} onUpdateSave={onUpdateSave} />
             )}
 
             {tab === 'bounties' && (

@@ -1,0 +1,153 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all access unless explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Security Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidSummary(s) {
+      return s is map
+        && s.keys().hasAll([
+          'essence',
+          'crystals',
+          'totalKills',
+          'unlockedHeroesCount',
+          'unlockedCreaturesCount',
+          'bestiaryCount',
+          'gearCount',
+          'selectedHero'
+        ])
+        && s.keys().hasOnly([
+          'essence',
+          'crystals',
+          'totalKills',
+          'unlockedHeroesCount',
+          'unlockedCreaturesCount',
+          'bestiaryCount',
+          'gearCount',
+          'selectedHero'
+        ])
+        && s.essence is number && s.essence >= 0 && s.essence <= 1000000000
+        && s.crystals is number && s.crystals >= 0 && s.crystals <= 100000000
+        && s.totalKills is number && s.totalKills >= 0 && s.totalKills <= 1000000000
+        && s.unlockedHeroesCount is number && s.unlockedHeroesCount >= 0 && s.unlockedHeroesCount <= 30
+        && s.unlockedCreaturesCount is number && s.unlockedCreaturesCount >= 0 && s.unlockedCreaturesCount <= 100
+        && s.bestiaryCount is number && s.bestiaryCount >= 0 && s.bestiaryCount <= 500
+        && s.gearCount is number && s.gearCount >= 0 && s.gearCount <= 300
+        && s.selectedHero is string && s.selectedHero.size() >= 1 && s.selectedHero.size() <= 40
+        && s.selectedHero.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSaveData(sd) {
+      return sd is map
+        && sd.keys().size() >= 8
+        && sd.keys().size() <= 50
+        && sd.essence is number && sd.essence >= 0 && sd.essence <= 1000000000
+        && sd.crystals is number && sd.crystals >= 0 && sd.crystals <= 100000000
+        && sd.selectedHero is string && sd.selectedHero.size() >= 1 && sd.selectedHero.size() <= 40
+        && sd.unlockedHeroes is list && sd.unlockedHeroes.size() >= 1 && sd.unlockedHeroes.size() <= 30 && sd.unlockedHeroes[0] is string
+        && sd.unlockedCreatures is list && sd.unlockedCreatures.size() >= 1 && sd.unlockedCreatures.size() <= 100 && sd.unlockedCreatures[0] is string
+        && sd.equippedCreatures is list && sd.equippedCreatures.size() <= 5
+        && sd.gearBag is list && sd.gearBag.size() <= 300
+        && sd.gemBag is list && sd.gemBag.size() <= 400;
+    }
+
+    function isValidCloudSave(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.slotLabel is string
+        && data.slotLabel.size() >= 1
+        && data.slotLabel.size() <= 60
+        && data.slotLabel.matches('^[a-zA-Z0-9 _\\-]+$')
+        && data.schemaVersion is int
+        && data.schemaVersion == 1
+        && isValidSummary(data.summary)
+        && isValidSaveData(data.saveData)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Private Cloud Save Backups ----
+    match /users/{userId}/cloudSaves/{slotId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(slotId)
+        && (resource == null || resource.data.ownerId == request.auth.uid);
+
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(slotId)
+        && incoming().keys().hasAll([
+          'ownerId',
+          'slotLabel',
+          'schemaVersion',
+          'summary',
+          'saveData',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId',
+          'slotLabel',
+          'schemaVersion',
+          'summary',
+          'saveData',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidCloudSave(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(slotId)
+        && isValidCloudSave(incoming(), userId)
+        && (
+          // Action: Replace cloud save snapshot (ownerId & createdAt remain strictly immutable)
+          incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'slotLabel',
+            'schemaVersion',
+            'summary',
+            'saveData',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(slotId)
+        && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

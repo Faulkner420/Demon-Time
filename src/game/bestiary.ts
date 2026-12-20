@@ -10,9 +10,12 @@ export interface BestiaryTier {
 
 export interface BestiaryEntry {
   id: string;
+  baseArchetypeId?: string;
   name: string;
+  isElite?: boolean;
+  isRiftGuardian?: boolean;
   isBoss: boolean;
-  rank: 'Horde' | 'Stalker' | 'Heavy' | 'Sovereign Boss';
+  rank: 'Horde' | 'Stalker' | 'Heavy' | 'Elite Commander' | 'Rift Guardian' | 'Sovereign Boss';
   element: ElementType;
   shape: EnemyArchetype['shape'];
   color: string;
@@ -113,6 +116,52 @@ const MONSTER_LORE: Record<string, { rank: BestiaryEntry['rank']; habitat: strin
   },
 };
 
+const ELITE_LORE: Record<string, string> = {
+  moss_slime:
+    'A bloated alpha mass ringed in gilded mire-sigils. Lesser slimes coalesce in its wake, surging into battle whenever its golden aura flares.',
+  thorn_sprite:
+    'A crowned ember-caller whose blistering screech rallies surrounding flocks into coordinated diving barrages.',
+  blood_bat:
+    'An ancient matriarch draped in sovereign shadow. It leads nocturnal hunting packs from high arches, striking straight for wounded prey.',
+  ember_beetle:
+    'Forged over centuries beside magma vents, this champion carries a blazing carapace and marches flanked by scorched vanguard escorts.',
+  hollow_wisp:
+    'A sworn lantern-bearer that refuses to dissolve. Its resonant chime drags entire squads of lost spirits back onto the battlefield.',
+  cult_mage:
+    'An arch-acolyte bearing a golden rift sigil. Its dark decrees embolden every nearby fiend and herald incoming surges.',
+  cap_shroom:
+    'An elder fungal patriarch fortified by centuries of hardened mycelia. Its heavy tread marks the vanguard of toxic forest assaults.',
+  venom_spider:
+    'A brood-general coiled in gilded silk. Surrounding weavers advance in lockstep beneath its shimmering aura ring.',
+  bone_knight:
+    'A warlord still bound to the golden banners of a ruined citadel. Its escort guard holds formation until the captain falls.',
+  night_shade:
+    'An executioner woven from eclipsed moonlight. Flanked by swift phantoms, it breaks through defensive lines with relentless poise.',
+  fallen_valkyrie:
+    'A gilded exemplar of the broken sanctum guard. Her golden halo rallies surrounding horrors into ferocious final charges.',
+  eye_horror:
+    'An abyssal overseer crowned in molten light. Its focused gaze orchestrates swarms emerging from shattered astral rifts.',
+  bone_drake:
+    'An ash-crowned dread wyrm leading scorched flights through the canopy. Defeating it rewards rich crystals and rare battlefield drops.',
+  moss_golem:
+    'A monolith warden etched with blazing runes. Towering over its escort pack, it shrugs off blows that shatter ordinary beasts.',
+};
+
+const RIFT_LORE: Record<string, string> = {
+  emerald_canopy:
+    'An unstable nature tear that erupts midway through the hunt. Driven by wild overgrowth, it heralds the coming of the Canopy Sovereign.',
+  amber_hollow:
+    'A flickering vanguard anomaly woven from violet rift fire and poisonous amber mist, testing hunters before the Hollow’s true ruler rises.',
+  mistfall_ruins:
+    'A tidal breach guardian emerging between shattered shrine arches, unleashing crackling shock rings across flooded stones.',
+  ember_ridge:
+    'A volatile magma rift sentinel forged beneath the ridge terraces. Its furious tremor waves signal the Sovereign’s awakening.',
+  frostveil_clearing:
+    'A glacial fissure apparition pulsing with pale lightning and sub-zero rift rings across the moonlit snow.',
+  astral_sanctum:
+    'A star-torn rift emissary warped by void energy, guarding the threshold before the Astral Sovereign descends.',
+};
+
 const BOSS_LORE: Record<string, string> = {
   emerald_canopy:
     'A towering titan of petrified roots and emerald malice guarding the heart of the oldest rainforest. Its fury shakes the canopy itself.',
@@ -145,6 +194,22 @@ function buildMonsterTiers(mult: number): BestiaryTier[] {
   ];
 }
 
+function buildEliteTiers(): BestiaryTier[] {
+  return [
+    { index: 0, target: 1, crystals: 3, label: 'Challenger' },
+    { index: 1, target: 3, crystals: 7, label: 'Vanquisher' },
+    { index: 2, target: 8, crystals: 14, label: 'Commander Bane' },
+  ];
+}
+
+function buildRiftTiers(): BestiaryTier[] {
+  return [
+    { index: 0, target: 1, crystals: 4, label: 'Breach Seal' },
+    { index: 1, target: 3, crystals: 9, label: 'Rift Breaker' },
+    { index: 2, target: 6, crystals: 16, label: 'Void Warden' },
+  ];
+}
+
 function buildBossTiers(): BestiaryTier[] {
   return [
     { index: 0, target: 1, crystals: 6, label: 'First Kill' },
@@ -153,8 +218,10 @@ function buildBossTiers(): BestiaryTier[] {
   ];
 }
 
+const ARCHETYPE_LIST = Object.values(ENEMY_ARCHETYPES);
+
 export const BESTIARY_ENTRIES: BestiaryEntry[] = [
-  ...Object.values(ENEMY_ARCHETYPES).map((arch) => {
+  ...ARCHETYPE_LIST.map((arch) => {
     const info = MONSTER_LORE[arch.id] ?? {
       rank: 'Horde' as const,
       habitat: 'Mystical Regions',
@@ -163,7 +230,10 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
     };
     return {
       id: arch.id,
+      baseArchetypeId: arch.id,
       name: arch.name,
+      isElite: false,
+      isRiftGuardian: false,
       isBoss: false,
       rank: info.rank,
       element: arch.element,
@@ -179,12 +249,69 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
       tiers: buildMonsterTiers(info.mult),
     };
   }),
+  ...ARCHETYPE_LIST.map((arch) => {
+    const info = MONSTER_LORE[arch.id] ?? {
+      rank: 'Horde' as const,
+      habitat: 'Mystical Regions',
+      lore: '',
+      mult: 1,
+    };
+    return {
+      id: `elite_${arch.id}`,
+      baseArchetypeId: arch.id,
+      name: `Commander ${arch.name}`,
+      isElite: true,
+      isRiftGuardian: false,
+      isBoss: false,
+      rank: 'Elite Commander' as const,
+      element: arch.element,
+      shape: arch.shape,
+      color: arch.color,
+      accent: '#ffb84d',
+      hp: Math.round(arch.hp * 4.2),
+      damage: Math.round(arch.damage * 1.35),
+      speed: arch.speed,
+      habitat: info.habitat,
+      lore:
+        ELITE_LORE[arch.id] ??
+        `A gilded alpha variant of the ${arch.name}, ringed in radiant command sigils and escorted by fierce pack guards.`,
+      weaknesses: computeWeaknesses(arch.element),
+      tiers: buildEliteTiers(),
+    };
+  }),
+  ...BIOMES.map((biome) => {
+    const elMeta = ELEMENT_META[biome.bossElement];
+    const scale = 1 + (biome.recommendedLevel - 1) * 0.3;
+    return {
+      id: `rift_${biome.id}`,
+      name: `${elMeta.name} Rift Guardian`,
+      isElite: false,
+      isRiftGuardian: true,
+      isBoss: true,
+      rank: 'Rift Guardian' as const,
+      element: biome.bossElement,
+      shape: 'boss' as const,
+      color: elMeta.color,
+      accent: '#a78bfa',
+      hp: Math.round(1200 * scale),
+      damage: Math.round(28 * scale),
+      speed: 80,
+      habitat: `${biome.name} (2:00 / 4:00)`,
+      lore:
+        RIFT_LORE[biome.id] ??
+        `An unstable Rift Guardian tearing open ${biome.name} midway through the hunt.`,
+      weaknesses: computeWeaknesses(biome.bossElement),
+      tiers: buildRiftTiers(),
+    };
+  }),
   ...BIOMES.map((biome) => {
     const elMeta = ELEMENT_META[biome.bossElement];
     const scale = 1 + (biome.recommendedLevel - 1) * 0.3;
     return {
       id: `boss_${biome.id}`,
       name: biome.bossName,
+      isElite: false,
+      isRiftGuardian: false,
       isBoss: true,
       rank: 'Sovereign Boss' as const,
       element: biome.bossElement,
@@ -194,7 +321,7 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
       hp: Math.round(2600 * scale),
       damage: Math.round(28 * scale),
       speed: 88,
-      habitat: biome.name,
+      habitat: `${biome.name} (6:00)`,
       lore:
         BOSS_LORE[biome.id] ??
         `The apex Sovereign Guardian dwelling deep within ${biome.name}.`,

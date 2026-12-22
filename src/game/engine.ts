@@ -6,6 +6,7 @@ import {
   MOVES,
   RARITY_META,
   RELICS,
+  RIFT_GUARDIAN_NAMES,
   getBiomeById,
   getCreatureById,
   getForgeBonusPercent,
@@ -25,7 +26,8 @@ import {
   getRomanTier,
   rollGearRarity,
 } from './gearSystem';
-import { getCompanionDuplicateXpValue, getCompanionLevel } from './storage';
+import { applyCompanionXp, getCompanionDuplicateXpValue, getCompanionLevel } from './storage';
+import type { WeeklyChallenge } from './weeklyChallenge';
 import { computeRelicCollectionBonuses } from './achievements';
 import { WorldRenderer3D } from './world3d';
 import type {
@@ -162,14 +164,6 @@ interface FloatingNumber {
   statusKey?: 'burn' | 'chill' | 'poison' | 'shock';
 }
 
-interface Afterimage {
-  x: number;
-  y: number;
-  facingAngle: number;
-  life: number;
-  maxLife: number;
-}
-
 interface CompanionRuntime {
   id: string;
   shiny: boolean;
@@ -216,6 +210,9 @@ export class GameEngine {
   private snapshotTimer = 0;
   private elapsedTime = 0;
   private hitStopTimer = 0;
+  private bossSlowMoTimer = 0;
+  private weeklyChallenge: WeeklyChallenge | null = null;
+  private newBestiaryRun = new Set<string>();
   private shakeTime = 0;
   private shakeStrength = 0;
   private fpsSamples = 60;
@@ -245,7 +242,6 @@ export class GameEngine {
   private dashMaxCooldown = 2.0;
   private dashDirX = 1;
   private dashDirY = 0;
-  private afterimages: Afterimage[] = [];
 
   // Camera
   private camX = 0;
@@ -320,10 +316,6 @@ export class GameEngine {
   private warningTimer = 0;
   private nextWarningId = 1;
 
-  // Cached high-res per-biome tile textures
-  private biomePatterns = new Map<string, CanvasPattern>();
-  private groundDecals: { x: number; y: number; r: number; color: string; life: number; maxLife: number }[] = [];
-
   constructor(
     mountEl: HTMLElement,
     initialSave: PersistentSave,
@@ -341,6 +333,7 @@ export class GameEngine {
     this.audio.syncAudioSettings(initialSave.settings);
 
     this.world3d = new WorldRenderer3D(mountEl, this.hero, this.biome);
+    this.world3d.setGraphicsQuality(initialSave.settings.graphicsQuality ?? 'high');
 
     this.initAmbientMotes();
     this.bindEvents();
@@ -519,6 +512,7 @@ export class GameEngine {
   syncSave(nextSave: PersistentSave) {
     this.save = nextSave;
     this.audio.syncAudioSettings(nextSave.settings);
+    this.world3d.setGraphicsQuality(nextSave.settings.graphicsQuality ?? 'high');
     if (this.mode === 'TITLE_MENU') {
       this.hero = getHeroById(nextSave.selectedHero);
       this.biome = getBiomeById(nextSave.selectedBiome);
@@ -592,8 +586,6 @@ export class GameEngine {
     this.pickups = [];
     this.particles = [];
     this.floatingNumbers = [];
-    this.afterimages = [];
-    this.groundDecals = [];
     this.levelUpChoices = [];
     this.chestReward = null;
     this.runSummary = null;
@@ -602,18 +594,20 @@ export class GameEngine {
     window.setTimeout(() => this.resize(), 40);
   }
 
-  startRun(heroId?: string, biomeId?: string, difficulty?: DifficultyMode) {
+  startRun(heroId?: string, biomeId?: string, difficulty?: DifficultyMode, weeklyChallenge?: WeeklyChallenge | null) {
     this.audio.unlock();
     this.audio.playUiClick();
 
+    this.weeklyChallenge = weeklyChallenge ?? null;
     this.hero = getHeroById(heroId ?? this.save.selectedHero);
-    this.biome = getBiomeById(biomeId ?? this.save.selectedBiome);
-    this.difficulty = difficulty ?? this.save.selectedDifficulty;
+    this.biome = getBiomeById(weeklyChallenge?.biomeId ?? biomeId ?? this.save.selectedBiome);
+    this.difficulty = weeklyChallenge?.difficulty ?? difficulty ?? this.save.selectedDifficulty;
 
     // Reset world state
     this.mode = 'PLAYING';
     this.elapsedTime = 0;
     this.hitStopTimer = 0;
+    this.bossSlowMoTimer = 0;
     this.shakeTime = 0;
     this.px = 0;
     this.py = 0;
@@ -628,7 +622,6 @@ export class GameEngine {
     this.invulnTimer = 0.8;
     this.dashTimer = 0;
     this.dashCooldown = 0;
-    this.afterimages = [];
 
     // Active companion squad (up to 2 loyal partners when 2nd slot is unlocked)
     const maxSlots = this.save.secondCompanionUnlocked ? 2 : 1;
@@ -662,6 +655,7 @@ export class GameEngine {
     this.crystalsRun = 0;
     this.stonesRun = { rough: 0, cut: 0, pure: 0 };
     this.newCreaturesRun = [];
+    this.newBestiaryRun.clear();
     this.duplicateDropsRun = {};
     this.gearFoundRun = [];
     this.gemsFoundRun = [];
@@ -687,7 +681,6 @@ export class GameEngine {
     this.pickups = [];
     this.particles = [];
     this.floatingNumbers = [];
-    this.groundDecals = [];
     this.levelUpChoices = [];
     this.chestReward = null;
     this.runSummary = null;
@@ -951,6 +944,11 @@ export class GameEngine {
       return;
     }
 
+    if (this.bossSlowMoTimer > 0) {
+      this.bossSlowMoTimer = Math.max(0, this.bossSlowMoTimer - dt);
+      dt *= 0.4;
+    }
+
     this.elapsedTime += dt;
     if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt);
@@ -995,7 +993,6 @@ export class GameEngine {
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateAreas(dt);
-    this.updateGroundDecals(dt);
     this.updatePickups(dt);
     this.updateParticles(dt);
     this.updateFloatingNumbers(dt);
@@ -1044,13 +1041,6 @@ export class GameEngine {
       const dashSpeed = this.computeMoveSpeed() * 3.1;
       this.pvx = this.dashDirX * dashSpeed;
       this.pvy = this.dashDirY * dashSpeed;
-      this.afterimages.push({
-        x: this.px,
-        y: this.py,
-        facingAngle: this.facingAngle,
-        life: 0.22,
-        maxLife: 0.22,
-      });
     } else {
       const targetSpeed = this.computeMoveSpeed();
       const accel = len > 0.05 ? 16 : 12;
@@ -1080,12 +1070,6 @@ export class GameEngine {
     } else if (this.enemies.length > 0) {
       const diff = normalizeAngle(aimAngle - this.facingAngle);
       this.facingAngle += diff * Math.min(1, 10 * dt);
-    }
-
-    // Update dash ghosts
-    for (let i = this.afterimages.length - 1; i >= 0; i--) {
-      this.afterimages[i].life -= dt;
-      if (this.afterimages[i].life <= 0) this.afterimages.splice(i, 1);
     }
 
     // Mirror camera coords for director/motes compatibility
@@ -2138,7 +2122,9 @@ export class GameEngine {
     const waveScale = 1 + (wave - 1) * 0.22;
     const eliteMult = isElite ? 4.2 : 1;
 
-    const maxHp = Math.round(arch.hp * biomeScale * waveScale * dp.hp * eliteMult);
+    const wkHp = this.weeklyChallenge?.enemyHpMult ?? 1;
+    const wkSpd = this.weeklyChallenge?.enemySpeedMult ?? 1;
+    const maxHp = Math.round(arch.hp * biomeScale * waveScale * dp.hp * eliteMult * wkHp);
     const spCol = this.world3d.resolveWorldCollision(x, y, Math.min(24, arch.radius * 0.72), this.colOut);
     const commanderName = isElite ? `Commander ${arch.name}` : arch.name;
     this.enemies.push({
@@ -2154,7 +2140,7 @@ export class GameEngine {
       hp: maxHp,
       maxHp,
       damage: Math.round(arch.damage * biomeScale * (1 + (wave - 1) * 0.1) * dp.damage * (isElite ? 1.35 : 1)),
-      speed: arch.speed * (1 + Math.min(0.4, (wave - 1) * 0.04)) * dp.speed,
+      speed: arch.speed * (1 + Math.min(0.4, (wave - 1) * 0.04)) * dp.speed * wkSpd,
       seed: Math.random() * 100,
       hitFlash: 0,
       burn: 0,
@@ -2187,17 +2173,19 @@ export class GameEngine {
     const wave = this.getCurrentWave();
     const dp = this.getDifficultyProfile();
     const biomeScale = 1 + (this.biome.recommendedLevel - 1) * 0.3;
-    const maxHp = Math.round((isFinal ? 2600 : 1200) * biomeScale * (1 + wave * 0.14) * dp.hp);
+    const wkHp = this.weeklyChallenge?.enemyHpMult ?? 1;
+    const wkSpd = this.weeklyChallenge?.enemySpeedMult ?? 1;
+    const maxHp = Math.round((isFinal ? 2600 : 1200) * biomeScale * (1 + wave * 0.14) * dp.hp * wkHp);
 
     const bossArch: EnemyArchetype = {
       id: (isFinal ? 'boss_' : 'rift_') + this.biome.id,
-      name: isFinal ? this.biome.bossName : `${ELEMENT_META[this.biome.bossElement].name} Rift Guardian`,
+      name: isFinal ? this.biome.bossName : RIFT_GUARDIAN_NAMES[this.biome.id],
       element: this.biome.bossElement,
       shape: 'boss',
-      color: ELEMENT_META[this.biome.bossElement].color,
-      accent: isFinal ? '#ffe078' : '#a78bfa',
+      color: isFinal ? ELEMENT_META[this.biome.bossElement].color : '#52348f',
+      accent: isFinal ? '#ffe078' : '#c084fc',
       hp: maxHp,
-      speed: (isFinal ? 88 : 80) * dp.speed,
+      speed: (isFinal ? 88 : 80) * dp.speed * wkSpd,
       damage: Math.round(28 * biomeScale * dp.damage),
       radius: isFinal ? 48 : 40,
       xpValue: isFinal ? 240 : 140,
@@ -2585,6 +2573,9 @@ export class GameEngine {
     }
 
     const killMap = { ...this.save.bestiaryKills };
+    if (!killMap[e.archetypeId]) {
+      this.newBestiaryRun.add(e.archetypeId);
+    }
     killMap[e.archetypeId] = (killMap[e.archetypeId] ?? 0) + 1;
     if (e.isElite && !e.isBoss) {
       const eliteKey = `elite_${e.archetypeId}`;
@@ -2635,8 +2626,14 @@ export class GameEngine {
 
     if (e.isBoss) {
       this.bossesDefeated += 1;
-      this.hitStopTimer = 0.085;
-      this.shake(0.45, 11);
+      this.hitStopTimer = 0.11;
+      this.bossSlowMoTimer = 0.48;
+      this.shake(0.55, 13);
+      for (let i = 0; i < 28; i++) {
+        const ba = (i / 28) * Math.PI * 2;
+        const bspd = 110 + (i % 3) * 70;
+        this.spawnParticle(e.x, e.y, Math.cos(ba) * bspd, Math.sin(ba) * bspd, 7.5, i % 2 === 0 ? '#ffd870' : '#ffffff', 0.65);
+      }
       this.pickups.push({
         x: e.x,
         y: e.y,
@@ -2998,7 +2995,6 @@ export class GameEngine {
             color: a.color,
             kind: 'ring',
           });
-          this.spawnDecal(a.x, a.y, a.maxRadius * 0.72, 'rgba(18, 10, 6, 0.42)', 5.5);
           this.shake(0.18, 5);
           for (const e of this.enemies) {
             if (Math.hypot(e.x - a.x, e.y - a.y) <= a.maxRadius + e.arch.radius) {
@@ -3016,7 +3012,6 @@ export class GameEngine {
             color: '#ff6d4d',
             kind: 'ring',
           });
-          this.spawnDecal(a.x, a.y, a.maxRadius * 0.78, 'rgba(28, 10, 8, 0.48)', 6.5);
           this.shake(0.24, 6);
           if (Math.hypot(this.px - a.x, this.py - a.y) <= a.maxRadius + 10) {
             this.damagePlayer(a.damage);
@@ -3024,18 +3019,6 @@ export class GameEngine {
         }
         this.areas.splice(i, 1);
       }
-    }
-  }
-
-  private spawnDecal(x: number, y: number, r: number, color: string, life: number) {
-    if (this.groundDecals.length > 36) this.groundDecals.shift();
-    this.groundDecals.push({ x, y, r, color, life, maxLife: life });
-  }
-
-  private updateGroundDecals(dt: number) {
-    for (let i = this.groundDecals.length - 1; i >= 0; i--) {
-      this.groundDecals[i].life -= dt;
-      if (this.groundDecals[i].life <= 0) this.groundDecals.splice(i, 1);
     }
   }
 
@@ -3496,10 +3479,15 @@ export class GameEngine {
   private finishRun(victory: boolean) {
     const waveReached = this.getCurrentWave();
     const dp = this.getDifficultyProfile();
+    const wk = this.weeklyChallenge;
+    const wkLootMult = wk?.lootMult ?? 1;
+    const wkBonusEss = wk && victory ? wk.bonusEssence : 0;
+    const wkBonusCry = wk && victory ? wk.bonusCrystals : 0;
+
     const bonusEssence = victory ? 180 + this.biome.recommendedLevel * 55 : Math.floor(this.elapsedTime * 0.45);
-    const totalEssence = Math.round((this.essenceRun + bonusEssence) * dp.loot);
+    const totalEssence = Math.round((this.essenceRun + bonusEssence) * dp.loot * wkLootMult) + wkBonusEss;
     const bonusCrystals = victory ? 8 + this.biome.recommendedLevel * 2 : this.kills >= 60 ? 2 : 1;
-    const totalCrystals = Math.round((this.crystalsRun + bonusCrystals) * dp.loot);
+    const totalCrystals = Math.round((this.crystalsRun + bonusCrystals) * dp.loot * wkLootMult) + wkBonusCry;
 
     const stonesEarned: Record<StoneTier, number> = {
       rough: this.stonesRun.rough + (victory ? 3 + dp.bonusStone : this.kills >= 40 ? 1 : 0),
@@ -3539,6 +3527,20 @@ export class GameEngine {
       level: this.level,
     });
 
+    const bountyProgressSummary: string[] = [];
+    for (let i = 0; i < updatedBounties.length; i++) {
+      const before = refreshed.dailyBounties[i];
+      const after = updatedBounties[i];
+      if (!before || !after || after.claimed) continue;
+      if (after.progress > before.progress) {
+        if (after.progress >= after.target && before.progress < before.target) {
+          bountyProgressSummary.push(`${after.title}: Complete!`);
+        } else {
+          bountyProgressSummary.push(`${after.title}: ${after.progress}/${after.target}`);
+        }
+      }
+    }
+
     const discoveredRelics = new Set(refreshed.discoveredRelics ?? []);
     for (const r of this.relics) {
       discoveredRelics.add(r.id);
@@ -3553,7 +3555,7 @@ export class GameEngine {
       }
     }
 
-    this.save = {
+    let nextSave: PersistentSave = {
       ...refreshed,
       essence: refreshed.essence + totalEssence,
       crystals: (refreshed.crystals ?? 0) + totalCrystals,
@@ -3584,12 +3586,23 @@ export class GameEngine {
         [this.biome.id]: Math.max(prevBest, Math.round(this.elapsedTime)),
       },
     };
+
+    const companionXpGained = Math.max(
+      15,
+      Math.round(35 + this.kills * 0.35 + this.bossesDefeated * 60 + (victory ? 90 : 0))
+    );
+    for (const comp of this.companions) {
+      nextSave = applyCompanionXp(nextSave, comp.id, companionXpGained).save;
+    }
+
+    this.save = nextSave;
     this.onSaveUpdate(this.save);
 
     this.runSummary = {
       victory,
       biomeId: this.biome.id,
       heroId: this.hero.id,
+      difficulty: this.difficulty,
       timeSurvived: this.elapsedTime,
       waveReached,
       levelReached: this.level,
@@ -3603,6 +3616,11 @@ export class GameEngine {
       duplicateDrops: duplicateDropsSummary,
       gearFound: this.gearFoundRun,
       gemsFound: this.gemsFoundRun,
+      newBestiaryIds: Array.from(this.newBestiaryRun),
+      companionXpGained,
+      bountyProgressSummary,
+      weeklyWeekKey: wk?.weekKey,
+      weeklyModifierName: wk?.modifierName,
     };
 
     this.mode = victory ? 'VICTORY' : 'GAME_OVER';

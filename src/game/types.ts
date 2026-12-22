@@ -43,7 +43,9 @@ export type BiomeId =
 
 export type GameMode = 'TITLE_MENU' | 'PLAYING' | 'LEVEL_UP' | 'CHEST' | 'PAUSED' | 'GAME_OVER' | 'VICTORY';
 
-export type MenuTab = 'play' | 'heroes' | 'creatures' | 'bounties' | 'gear' | 'forge' | 'achievements' | 'bestiary';
+export type MenuTab = 'play' | 'heroes' | 'creatures' | 'bounties' | 'gear' | 'bestiary' | 'market';
+
+export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type GearSlot = 'weapon' | 'armor' | 'helm' | 'ring' | 'amulet' | 'boots';
 
@@ -385,6 +387,7 @@ export interface PersistentSave {
     reducedShake: boolean;
     showDamageNumbers: boolean;
     autoCloudBackup?: boolean;
+    graphicsQuality?: GraphicsQuality;
   };
 }
 
@@ -392,6 +395,7 @@ export interface RunSummary {
   victory: boolean;
   biomeId: BiomeId;
   heroId: HeroId;
+  difficulty?: DifficultyMode;
   timeSurvived: number;
   waveReached: number;
   levelReached: number;
@@ -405,6 +409,11 @@ export interface RunSummary {
   duplicateDrops?: { id: string; count: number }[];
   gearFound: GearItem[];
   gemsFound: GemItem[];
+  newBestiaryIds?: string[];
+  companionXpGained?: number;
+  bountyProgressSummary?: string[];
+  weeklyWeekKey?: string;
+  weeklyModifierName?: string;
 }
 
 export interface EncounterWarning {

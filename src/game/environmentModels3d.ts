@@ -75,12 +75,12 @@ function pbr(
   const normalMap = opts.bumpMap ? getNormalForBump(opts.bumpMap, 2.8) : undefined;
   return new THREE.MeshStandardMaterial({
     color,
-    map: opts.map,
-    normalMap,
-    normalScale: new THREE.Vector2(normalMap ? 1.15 : 1, normalMap ? 1.15 : 1),
-    roughness: opts.roughness ?? 0.84,
-    metalness: opts.metalness ?? 0.05,
-    envMapIntensity: opts.metalness && opts.metalness > 0.35 ? 1.45 : 1.05,
+    ...(opts.map ? { map: opts.map } : {}),
+    ...(normalMap ? { normalMap } : {}),
+    normalScale: new THREE.Vector2(normalMap ? 1.32 : 1, normalMap ? 1.32 : 1),
+    roughness: opts.roughness ?? 0.78,
+    metalness: opts.metalness ?? 0.06,
+    envMapIntensity: opts.metalness && opts.metalness > 0.3 ? 1.65 : 1.18,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 0,
     side: opts.side ?? THREE.FrontSide,

@@ -7,6 +7,7 @@ import {
   Gem,
   Hammer,
   Shield,
+  Sparkles,
   Sword,
   Trash2,
 } from 'lucide-react';
@@ -22,7 +23,49 @@ import {
   getGearSalvageValue,
   getRomanTier,
 } from '../game/gearSystem';
-import type { GearItem, GearSlot, GemItem, PersistentSave } from '../game/types';
+import type { GearItem, GearSlot, GearStats, GemItem, PersistentSave } from '../game/types';
+
+const STAT_META: { key: keyof GearStats; label: string; pct: boolean }[] = [
+  { key: 'power', label: 'Power', pct: true },
+  { key: 'maxHp', label: 'Max HP', pct: false },
+  { key: 'armor', label: 'Armor', pct: false },
+  { key: 'moveSpeed', label: 'Move', pct: true },
+  { key: 'critChance', label: 'Crit', pct: true },
+  { key: 'cooldownReduction', label: 'CDR', pct: true },
+];
+
+function scoreGearItem(item: GearItem): number {
+  const s = getGearEffectiveStats(item, true);
+  return (
+    (s.power ?? 0) * 1000 +
+    (s.critChance ?? 0) * 900 +
+    (s.cooldownReduction ?? 0) * 850 +
+    (s.moveSpeed ?? 0) * 520 +
+    (s.maxHp ?? 0) * 1.8 +
+    (s.armor ?? 0) * 14
+  );
+}
+
+function getGearDeltas(candidate: GearItem, equipped?: GearItem): { key: string; label: string; positive: boolean }[] {
+  const next = getGearEffectiveStats(candidate, true);
+  const cur = equipped ? getGearEffectiveStats(equipped, true) : {};
+  const out: { key: string; label: string; positive: boolean }[] = [];
+  for (const meta of STAT_META) {
+    const diff = (next[meta.key] ?? 0) - (cur[meta.key] ?? 0);
+    if (meta.pct) {
+      const pct = Math.round(diff * 100);
+      if (pct !== 0) {
+        out.push({ key: meta.key, label: `${pct > 0 ? '+' : ''}${pct}% ${meta.label}`, positive: pct > 0 });
+      }
+    } else {
+      const val = Math.round(diff);
+      if (val !== 0) {
+        out.push({ key: meta.key, label: `${val > 0 ? '+' : ''}${val} ${meta.label}`, positive: val > 0 });
+      }
+    }
+  }
+  return out;
+}
 
 interface GearBagPanelProps {
   save: PersistentSave;
@@ -52,9 +95,25 @@ function SlotIcon({ slot, className = 'w-4 h-4' }: { slot: GearSlot; className?:
 export function GearBagPanel({ save, onUpdateSave, onOpenForge }: GearBagPanelProps) {
   const [filter, setFilter] = useState<BagFilter>('all');
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmSalvageLow, setConfirmSalvageLow] = useState(false);
 
   const equippedUids = new Set(Object.values(save.equippedGear).filter(Boolean) as string[]);
+  const equippedBySlot: Partial<Record<GearSlot, GearItem>> = {};
+  for (const slot of GEAR_SLOTS) {
+    const uid = save.equippedGear[slot];
+    if (uid) {
+      const found = save.gearBag.find((g) => g.uid === uid);
+      if (found) equippedBySlot[slot] = found;
+    }
+  }
   const unequippedGear = save.gearBag.filter((g) => !equippedUids.has(g.uid));
+  const lowRarityGear = unequippedGear.filter((g) => g.rarity === 'Common' || g.rarity === 'Uncommon');
+  const upgradeCount = GEAR_SLOTS.reduce((acc, slot) => {
+    const cur = equippedBySlot[slot];
+    const curScore = cur ? scoreGearItem(cur) : -1;
+    const better = unequippedGear.some((g) => g.slot === slot && scoreGearItem(g) > curScore + 0.01);
+    return acc + (better ? 1 : 0);
+  }, 0);
   const totals = computeEquippedGearTotals(save);
   const totalRows = formatGearStats(totals);
 
@@ -101,6 +160,83 @@ export function GearBagPanel({ save, onUpdateSave, onOpenForge }: GearBagPanelPr
     flash(
       `Salvaged ${item.name}: +${val.essence} Essence, +${val.crystals} Crystals${
         gemCount > 0 ? ` (${gemCount} gem${gemCount > 1 ? 's' : ''} returned)` : ''
+      }`
+    );
+  };
+
+  const handleEquipBest = () => {
+    let swapped = 0;
+    onUpdateSave((prev) => {
+      const nextEq = { ...prev.equippedGear };
+      for (const slot of GEAR_SLOTS) {
+        const curUid = nextEq[slot];
+        const curItem = curUid ? prev.gearBag.find((g) => g.uid === curUid) : undefined;
+        let best = curItem;
+        let bestScore = curItem ? scoreGearItem(curItem) : -1;
+        for (const candidate of prev.gearBag) {
+          if (candidate.slot !== slot) continue;
+          const sc = scoreGearItem(candidate);
+          if (sc > bestScore + 0.01) {
+            best = candidate;
+            bestScore = sc;
+          }
+        }
+        if (best && best.uid !== curUid) {
+          nextEq[slot] = best.uid;
+          swapped += 1;
+        }
+      }
+      if (swapped === 0) return prev;
+      return { ...prev, equippedGear: nextEq };
+    });
+    setConfirmSalvageLow(false);
+    flash(
+      swapped > 0
+        ? `Equipped ${swapped} stronger gear upgrade${swapped > 1 ? 's' : ''}!`
+        : 'Already wearing your strongest gear in every slot.'
+    );
+  };
+
+  const handleSalvageLow = () => {
+    if (lowRarityGear.length === 0) return;
+    if (!confirmSalvageLow) {
+      setConfirmSalvageLow(true);
+      return;
+    }
+    let totalEss = 0;
+    let totalCry = 0;
+    let gemsReturned = 0;
+    onUpdateSave((prev) => {
+      const eqSet = new Set(Object.values(prev.equippedGear).filter(Boolean) as string[]);
+      const toSalvage = prev.gearBag.filter(
+        (g) => !eqSet.has(g.uid) && (g.rarity === 'Common' || g.rarity === 'Uncommon')
+      );
+      if (toSalvage.length === 0) return prev;
+      const salvageIds = new Set(toSalvage.map((g) => g.uid));
+      const recoveredGems: GemItem[] = [];
+      for (const item of toSalvage) {
+        const val = getGearSalvageValue(item);
+        totalEss += val.essence;
+        totalCry += val.crystals;
+        for (const gm of item.sockets) {
+          if (gm) {
+            recoveredGems.push(gm);
+            gemsReturned += 1;
+          }
+        }
+      }
+      return {
+        ...prev,
+        essence: prev.essence + totalEss,
+        crystals: prev.crystals + totalCry,
+        gearBag: prev.gearBag.filter((g) => !salvageIds.has(g.uid)),
+        gemBag: [...prev.gemBag, ...recoveredGems],
+      };
+    });
+    setConfirmSalvageLow(false);
+    flash(
+      `Salvaged ${lowRarityGear.length} Common/Uncommon piece${lowRarityGear.length > 1 ? 's' : ''}: +${totalEss} Essence, +${totalCry} Crystals${
+        gemsReturned > 0 ? ` (${gemsReturned} gem${gemsReturned > 1 ? 's' : ''} returned)` : ''
       }`
     );
   };
@@ -281,25 +417,65 @@ export function GearBagPanel({ save, onUpdateSave, onOpenForge }: GearBagPanelPr
             <h2 className="font-display text-2xl font-bold text-[#f6e8c8]">Bag</h2>
           </div>
 
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0b1512]/80 border border-[#d9a043]/15 text-xs">
-            {[
-              { id: 'all' as BagFilter, label: `All (${unequippedGear.length + save.gemBag.length})` },
-              { id: 'gear' as BagFilter, label: `Gear (${unequippedGear.length})` },
-              { id: 'gems' as BagFilter, label: `Gems (${save.gemBag.length})` },
-            ].map((f) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleEquipBest}
+              disabled={upgradeCount === 0}
+              className="lumanto-btn-primary px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{upgradeCount > 0 ? `Equip Best (${upgradeCount})` : 'Equip Best'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSalvageLow}
+              disabled={lowRarityGear.length === 0}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed border transition-colors ${
+                confirmSalvageLow
+                  ? 'bg-[#6b201b] border-[#ff8066] text-[#ffe1db]'
+                  : 'bg-[#2a1615]/80 hover:bg-[#421f1d] border-[#f06e54]/35 text-[#f2a08f]'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>
+                {confirmSalvageLow
+                  ? `Confirm Salvage (${lowRarityGear.length})`
+                  : `Salvage Low (${lowRarityGear.length})`}
+              </span>
+            </button>
+
+            {confirmSalvageLow && (
               <button
-                key={f.id}
-                onClick={() => setFilter(f.id)}
-                className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer transition-colors ${
-                  filter === f.id
-                    ? 'bg-[#d9a043]/25 text-[#fae3a7] border border-[#d9a043]/45'
-                    : 'text-[#b5ab96] hover:text-[#f3ead8]'
-                }`}
+                type="button"
+                onClick={() => setConfirmSalvageLow(false)}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#cfc5b0] bg-white/5 hover:bg-white/10 cursor-pointer"
               >
-                {f.label}
+                Cancel
               </button>
-            ))}
+            )}
           </div>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0b1512]/80 border border-[#d9a043]/15 text-xs self-start">
+          {[
+            { id: 'all' as BagFilter, label: `All (${unequippedGear.length + save.gemBag.length})` },
+            { id: 'gear' as BagFilter, label: `Gear (${unequippedGear.length})` },
+            { id: 'gems' as BagFilter, label: `Gems (${save.gemBag.length})` },
+          ].map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setFilter(f.id)}
+              className={`px-3 py-1.5 rounded-md font-semibold cursor-pointer transition-colors ${
+                filter === f.id
+                  ? 'bg-[#d9a043]/25 text-[#fae3a7] border border-[#d9a043]/45'
+                  : 'text-[#b5ab96] hover:text-[#f3ead8]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
 
         {notice && (
@@ -326,26 +502,33 @@ export function GearBagPanel({ save, onUpdateSave, onOpenForge }: GearBagPanelPr
                   const rarity = RARITY_META[item.rarity];
                   const stats = formatGearStats(getGearEffectiveStats(item, true));
                   const salvage = getGearSalvageValue(item);
+                  const equippedInSlot = equippedBySlot[item.slot];
+                  const isUpgrade =
+                    scoreGearItem(item) > (equippedInSlot ? scoreGearItem(equippedInSlot) : -1) + 0.01;
+                  const deltas = getGearDeltas(item, equippedInSlot);
 
                   return (
                     <div
                       key={item.uid}
                       className="rounded-xl p-3.5 border bg-[#11201a]/88 flex flex-col justify-between gap-3"
-                      style={{ borderColor: `${rarity.border}77` }}
+                      style={{ borderColor: isUpgrade ? '#34d399aa' : `${rarity.border}77` }}
                     >
                       <div>
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-[#f6ead0] truncate">
-                              {item.name}
+                            <div className="text-sm font-semibold text-[#f6ead0] truncate flex items-center gap-1.5">
+                              <span className="truncate">{item.name}</span>
                               {item.level > 0 && (
-                                <span className="ml-1.5 font-mono-nums text-[#ffd966]">+{item.level}</span>
+                                <span className="font-mono-nums text-[#ffd966] shrink-0">+{item.level}</span>
                               )}
                             </div>
-                            <div className="text-[11px] flex items-center gap-1.5 mt-0.5">
+                            <div className="text-[11px] flex items-center gap-1.5 mt-0.5 flex-wrap">
                               <span style={{ color: rarity.color }}>{item.rarity}</span>
                               <span className="text-white/25">·</span>
                               <span className="text-[#bfb59f]">{GEAR_SLOT_META[item.slot].label}</span>
+                              {isUpgrade && (
+                                <span className="font-mono-nums font-bold text-[#34d399]">▲ Upgrade</span>
+                              )}
                             </div>
                           </div>
                           <div className="flex items-center gap-1 shrink-0 pt-0.5">
@@ -370,6 +553,20 @@ export function GearBagPanel({ save, onUpdateSave, onOpenForge }: GearBagPanelPr
                             </span>
                           ))}
                         </div>
+
+                        {deltas.length > 0 && (
+                          <div className="flex flex-wrap gap-x-2 gap-y-1 text-[10px] font-mono-nums mt-2 pt-1.5 border-t border-white/[0.07]">
+                            <span className="text-[#948b78]">vs equipped:</span>
+                            {deltas.map((d) => (
+                              <span
+                                key={d.key}
+                                className={d.positive ? 'text-[#6ee7b7] font-semibold' : 'text-[#fca5a5]'}
+                              >
+                                {d.label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5 pt-2 border-t border-white/10">

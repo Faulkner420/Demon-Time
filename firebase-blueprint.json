@@ -52,6 +52,112 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "A single player's public best score on a specific DemonTime leaderboard board, keyed deterministically by {boardKey}_{uid} with zero PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the submitting player (immutable).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "boardKey": {
+          "type": "string",
+          "description": "Leaderboard identifier (all_time, highest_kills, hell_mode, or weekly_YYYY-Www).",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public sanitized hunter alias shown on rankings (no email).",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "heroId": {
+          "type": "string",
+          "enum": ["guardian", "arcanist", "scout", "weaver", "duelist"]
+        },
+        "biomeId": {
+          "type": "string",
+          "enum": ["emerald_canopy", "amber_hollow", "mistfall_ruins", "ember_ridge", "frostveil_clearing", "astral_sanctum"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["normal", "medium", "hard", "hell"]
+        },
+        "victory": {
+          "type": "boolean"
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "kills": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "timeSurvived": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 7200
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999
+        },
+        "bossesDefeated": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "weekKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true for leaderboard visibility."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "enum": [1]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "boardKey",
+        "displayName",
+        "heroId",
+        "biomeId",
+        "difficulty",
+        "victory",
+        "score",
+        "kills",
+        "timeSurvived",
+        "level",
+        "bossesDefeated",
+        "weekKey",
+        "isPublic",
+        "schemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -60,6 +166,12 @@
         "$ref": "#/entities/CloudSaveSlot"
       },
       "description": "Private player-owned cloud save backup documents (up to a few named slots such as 'main' and 'backup_1')."
+    },
+    "/leaderboards/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Publicly readable, owner-written leaderboard rankings (one bounded best-score doc per player per board)."
     }
   }
 }

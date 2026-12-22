@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { RefreshCw, Star, Play, Home, Sparkles, Crown, Heart } from 'lucide-react';
+import { RefreshCw, Star, Play, Home, Sparkles, Crown, Heart, Trophy, Check, BookOpen, ScrollText } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import {
   ELEMENT_META,
   RARITY_META,
@@ -10,11 +12,14 @@ import {
   getRelicById,
 } from '../game/data';
 import { GEM_META, getRomanTier } from '../game/gearSystem';
+import { computeRunScore } from '../game/weeklyChallenge';
+import { submitRunToLeaderboard } from '../lib/leaderboard';
 import type { HudSnapshot, UpgradeChoice } from '../game/types';
 import { CreatureCanvasIcon, ElementIcon } from './CreaturePortrait';
 
 interface OverlaysProps {
   snap: HudSnapshot;
+  cloudUser?: User | null;
   onSelectUpgrade: (uid: string) => void;
   onReroll: () => void;
   onCloseChest: () => void;
@@ -72,6 +77,7 @@ function getChoiceSynergy(choice: UpgradeChoice, snap: HudSnapshot): { label: st
 
 export function Overlays({
   snap,
+  cloudUser = null,
   onSelectUpgrade,
   onReroll,
   onCloseChest,
@@ -81,6 +87,8 @@ export function Overlays({
   onToggleMute,
   onToggleAutoAim,
 }: OverlaysProps) {
+  const [lbState, setLbState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [lbMessage, setLbMessage] = useState<string | null>(null);
   if (snap.mode === 'LEVEL_UP') {
     const hasEvolution = snap.levelUpChoices.some((c) => c.isEvolution);
     const frameAccent = hasEvolution ? '#ffd966' : '#d9a043';
@@ -598,22 +606,49 @@ export function Overlays({
     const sum = snap.runSummary;
     const hero = getHeroById(sum.heroId);
     const biome = getBiomeById(sum.biomeId);
+    const runScore = computeRunScore({ ...sum, difficulty: sum.difficulty ?? snap.difficulty });
+
+    const handleSubmitScore = async () => {
+      if (!cloudUser) return;
+      setLbState('saving');
+      setLbMessage(null);
+      try {
+        const res = await submitRunToLeaderboard(cloudUser, { ...sum, difficulty: sum.difficulty ?? snap.difficulty });
+        setLbState('saved');
+        setLbMessage(
+          res.submittedBoards.length > 0
+            ? `Ranked ${res.score.toLocaleString()} pts on ${res.submittedBoards.length} board${res.submittedBoards.length > 1 ? 's' : ''}!`
+            : `Existing personal best is higher than ${res.score.toLocaleString()} pts.`
+        );
+      } catch {
+        setLbState('error');
+        setLbMessage('Could not submit score right now. Ensure your account email is verified.');
+      }
+    };
 
     return (
-      <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d0a]/82 backdrop-blur-sm pointer-events-auto">
+      <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#060d0a]/82 backdrop-blur-sm pointer-events-auto overflow-y-auto lumanto-scroll">
         <motion.div
           initial={{ opacity: 0, scale: 0.94, y: 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          className="lumanto-panel rounded-2xl p-6 max-w-lg w-full flex flex-col gap-5"
+          className="lumanto-panel rounded-2xl p-6 max-w-lg w-full my-auto flex flex-col gap-4"
         >
           <div className="text-center">
             <div className={`text-xs font-semibold capitalize ${sum.victory ? 'text-[#ffd966]' : 'text-[#f08b7d]'}`}>
-              {biome.name} · {snap.difficulty} · {hero.name} the {hero.title}
+              {biome.name} · {sum.difficulty ?? snap.difficulty} · {hero.name} the {hero.title}
               {sum.newRecord ? ' · New Record' : ''}
             </div>
+            {sum.weeklyModifierName && (
+              <div className="text-[11px] font-mono-nums font-bold text-[#c084fc] mt-0.5">
+                Weekly Challenge · {sum.weeklyModifierName} ({sum.weeklyWeekKey})
+              </div>
+            )}
             <h2 className="font-display text-3xl font-bold text-[#f8ecd2] mt-1">
               {sum.victory ? 'Vigil Victorious' : 'Fallen in the Glade'}
             </h2>
+            <div className="text-xs font-mono-nums text-[#fde68a] mt-1">
+              Run Score: <span className="font-bold">{runScore.toLocaleString()} pts</span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
@@ -652,6 +687,12 @@ export function Overlays({
               <span className="text-[#c7bda6]">Crystals Earned</span>
               <span className="font-mono-nums font-bold text-[#7fe3ff]">+{sum.crystalsEarned}</span>
             </div>
+            {Boolean(sum.companionXpGained && sum.companionXpGained > 0) && (
+              <div className="flex items-center justify-between">
+                <span className="text-[#c7bda6]">Companion XP</span>
+                <span className="font-mono-nums font-bold text-[#86efac]">+{sum.companionXpGained} XP</span>
+              </div>
+            )}
             <div className="flex items-center justify-between text-xs font-mono-nums text-[#cfc3aa]">
               <span>Elemental Stones</span>
               <span>
@@ -669,7 +710,54 @@ export function Overlays({
                 </span>
               </div>
             )}
+            {Boolean(sum.newBestiaryIds && sum.newBestiaryIds.length > 0) && (
+              <div className="flex items-center justify-between text-xs text-[#fde68a] pt-1 border-t border-white/10">
+                <span className="inline-flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>New Bestiary Entries</span>
+                </span>
+                <span className="font-mono-nums font-bold">+{sum.newBestiaryIds!.length} discovered</span>
+              </div>
+            )}
+            {Boolean(sum.bountyProgressSummary && sum.bountyProgressSummary.length > 0) && (
+              <div className="pt-1.5 border-t border-white/10 space-y-1">
+                <div className="text-[11px] font-semibold text-[#fbbf24] flex items-center gap-1">
+                  <ScrollText className="w-3 h-3" />
+                  <span>Bounty Progress</span>
+                </div>
+                {sum.bountyProgressSummary!.map((line, i) => (
+                  <div key={i} className="text-xs font-mono-nums text-[#d8e8dc]">
+                    {line}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
+
+          {cloudUser && (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => void handleSubmitScore()}
+                disabled={lbState === 'saving' || lbState === 'saved'}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#1a2f26] hover:bg-[#234134] border border-[#34d399]/45 text-xs font-bold text-[#a7f3d0] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-65 transition-colors"
+              >
+                {lbState === 'saved' ? <Check className="w-4 h-4" /> : <Trophy className="w-4 h-4 text-[#fbbf24]" />}
+                <span>
+                  {lbState === 'saving'
+                    ? 'Submitting...'
+                    : lbState === 'saved'
+                      ? 'Submitted to Leaderboard'
+                      : 'Submit to Cloud Leaderboard'}
+                </span>
+              </button>
+              {lbMessage && (
+                <div className={`text-[11px] text-center ${lbState === 'error' ? 'text-rose-300' : 'text-[#86efac]'}`}>
+                  {lbMessage}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-3">
             <button

@@ -802,6 +802,8 @@ export interface DetailedHeroRig {
   root: THREE.Group;
   body: THREE.Group;
   headGroup: THREE.Group;
+  hairBackGroup: THREE.Group;
+  sideLocksGroup: THREE.Group;
   mantleGroup: THREE.Group;
   skirtGroup: THREE.Group;
   leftLegPivot: THREE.Group;
@@ -989,6 +991,8 @@ export function createDetailedHeroModel(
 
   // Reusable sub-groups that get rebuilt cleanly only when hero class changes
   const headGroup = new THREE.Group();
+  const hairBackGroup = new THREE.Group();
+  const sideLocksGroup = new THREE.Group();
   const mantleGroup = new THREE.Group();
   const skirtGroup = new THREE.Group();
   const leftLegPivot = new THREE.Group();
@@ -1012,9 +1016,10 @@ export function createDetailedHeroModel(
 
   const buildCharacter = (hero: HeroDefinition, visualMods?: HeroVisualMods) => {
     // Clear previous hero sub-meshes
-    [headGroup, mantleGroup, skirtGroup, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot].forEach((g) => {
+    [headGroup, hairBackGroup, sideLocksGroup, mantleGroup, skirtGroup, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot].forEach((g) => {
       while (g.children.length > 0) g.remove(g.children[0]);
     });
+    headGroup.add(hairBackGroup, sideLocksGroup);
     // Also clear static torso meshes directly inside body
     for (let i = body.children.length - 1; i >= 0; i--) {
       const ch = body.children[i];
@@ -1050,68 +1055,99 @@ export function createDetailedHeroModel(
     });
     const hairMat = new THREE.MeshPhysicalMaterial({
       map: hairTex,
-      roughness: 0.28,
-      metalness: 0.08,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.22,
-    });
-    const clothMat = new THREE.MeshStandardMaterial({
-      map: clothTex,
-      roughness: 0.84,
-      metalness: 0.04,
-      side: THREE.DoubleSide,
-    });
-    const blouseMat = new THREE.MeshStandardMaterial({
-      color: p.blouseColor,
-      roughness: 0.8,
-      metalness: 0.02,
-    });
-    const mantleDarkMat = new THREE.MeshStandardMaterial({
-      color: p.mantleTop,
-      roughness: 0.72,
-      metalness: 0.08,
-    });
-    const mantleEdgeMat = new THREE.MeshStandardMaterial({
-      color: p.mantleEdge,
-      roughness: 0.66,
-      metalness: 0.12,
-    });
-    const liningMat = new THREE.MeshStandardMaterial({
-      color: p.liningAccent,
-      roughness: 0.68,
-      metalness: 0.08,
-      side: THREE.DoubleSide,
-    });
-    const leatherMat = new THREE.MeshStandardMaterial({
-      color: p.leatherBoot,
-      roughness: 0.48,
+      roughness: 0.24,
       metalness: 0.1,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.18,
+      anisotropy: 0.7,
+      envMapIntensity: 1.45,
     });
-    const darkLeatherMat = new THREE.MeshStandardMaterial({
+    const clothMat = new THREE.MeshPhysicalMaterial({
+      map: clothTex,
+      roughness: 0.78,
+      metalness: 0.06,
+      sheen: 0.65,
+      sheenRoughness: 0.52,
+      sheenColor: new THREE.Color(p.trimGold).lerp(new THREE.Color(0xffffff), 0.35),
+      side: THREE.DoubleSide,
+      envMapIntensity: 1.15,
+    });
+    const blouseMat = new THREE.MeshPhysicalMaterial({
+      color: p.blouseColor,
+      roughness: 0.74,
+      metalness: 0.02,
+      sheen: 0.55,
+      sheenRoughness: 0.6,
+      sheenColor: new THREE.Color(0xffffff),
+    });
+    const mantleDarkMat = new THREE.MeshPhysicalMaterial({
+      color: p.mantleTop,
+      roughness: 0.64,
+      metalness: 0.12,
+      sheen: 0.7,
+      sheenRoughness: 0.48,
+      sheenColor: new THREE.Color(p.mantleEdge),
+      envMapIntensity: 1.22,
+    });
+    const mantleEdgeMat = new THREE.MeshPhysicalMaterial({
+      color: p.mantleEdge,
+      roughness: 0.58,
+      metalness: 0.16,
+      sheen: 0.75,
+      sheenRoughness: 0.42,
+      sheenColor: new THREE.Color(p.trimGold).lerp(new THREE.Color(p.mantleEdge), 0.55),
+      envMapIntensity: 1.25,
+    });
+    const liningMat = new THREE.MeshPhysicalMaterial({
+      color: p.liningAccent,
+      roughness: 0.62,
+      metalness: 0.1,
+      sheen: 0.85,
+      sheenRoughness: 0.4,
+      sheenColor: new THREE.Color(0xffd2b8),
+      side: THREE.DoubleSide,
+    });
+    const leatherMat = new THREE.MeshPhysicalMaterial({
+      color: p.leatherBoot,
+      roughness: 0.4,
+      metalness: 0.14,
+      clearcoat: 0.32,
+      clearcoatRoughness: 0.38,
+      envMapIntensity: 1.2,
+    });
+    const darkLeatherMat = new THREE.MeshPhysicalMaterial({
       color: p.leatherDark,
-      roughness: 0.54,
-      metalness: 0.08,
+      roughness: 0.44,
+      metalness: 0.12,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.42,
     });
     const goldMat = new THREE.MeshPhysicalMaterial({
       color: p.trimGold,
-      roughness: 0.22,
-      metalness: 0.92,
-      clearcoat: 0.35,
+      roughness: 0.18,
+      metalness: 0.95,
+      anisotropy: 0.8,
+      clearcoat: 0.48,
+      envMapIntensity: 1.75,
     });
     const rarityKey = visualMods?.weaponRarity;
     const steelTint = rarityKey ? RARITY_STEEL_TINT[rarityKey] : 0xd8e1e8;
     const steelMat = new THREE.MeshPhysicalMaterial({
       color: steelTint,
-      roughness: rarityKey === 'Ancestral' || rarityKey === 'Epic' ? 0.14 : 0.2,
-      metalness: 0.92,
-      clearcoat: rarityKey === 'Ancestral' ? 0.8 : 0.35,
+      roughness: rarityKey === 'Ancestral' || rarityKey === 'Epic' ? 0.12 : 0.17,
+      metalness: 0.95,
+      anisotropy: 0.72,
+      clearcoat: rarityKey === 'Ancestral' ? 0.9 : 0.48,
+      envMapIntensity: 1.85,
       emissive: rarityKey && rarityKey !== 'Common' ? new THREE.Color(RARITY_META[rarityKey].color) : new THREE.Color(0x000000),
       emissiveIntensity: rarityKey === 'Ancestral' ? 0.32 : rarityKey === 'Epic' ? 0.22 : rarityKey === 'Rare' ? 0.14 : rarityKey === 'Uncommon' ? 0.08 : 0,
     });
-    const darkIronMat = new THREE.MeshStandardMaterial({
-      color: 0x2b2d34,
-      roughness: 0.36,
-      metalness: 0.76,
+    const darkIronMat = new THREE.MeshPhysicalMaterial({
+      color: 0x2b2d36,
+      roughness: 0.3,
+      metalness: 0.82,
+      clearcoat: 0.28,
+      envMapIntensity: 1.4,
     });
     const activeCrystalHex = visualMods?.gemColor ?? elemColor;
     const crystalMat = new THREE.MeshPhysicalMaterial({
@@ -1265,6 +1301,150 @@ export function createDetailedHeroModel(
     waistRose.position.set(0.15, 0.95, 0.26);
     body.add(waistRose);
 
+    // Sculpted center embroidered tabard banner hanging gracefully down front of skirt
+    const tabard = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.44, 0.022), liningMat);
+    tabard.position.set(0, -0.22, 0.31);
+    tabard.rotation.x = -0.14;
+    tabard.castShadow = true;
+    skirtGroup.add(tabard);
+    const tabardTrim = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.032, 0.028), goldMat);
+    tabardTrim.position.set(0, -0.43, 0.34);
+    tabardTrim.rotation.x = -0.14;
+    skirtGroup.add(tabardTrim);
+    const tabardGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.034, 0), crystalMat);
+    tabardGem.position.set(0, -0.34, 0.345);
+    skirtGroup.add(tabardGem);
+
+    // Glowing alchemical belt potion vial on left hip
+    const vialGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xff5a6e,
+      emissive: hero.primaryElement === 'water' || hero.primaryElement === 'ice' || hero.primaryElement === 'thunder' ? 0x38bdf8 : 0xe11d48,
+      emissiveIntensity: 0.55,
+      roughness: 0.08,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0.88,
+      clearcoat: 1.0,
+    });
+    const vial = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), vialGlassMat);
+    vial.position.set(-0.27, 0.87, 0.13);
+    body.add(vial);
+    const vialCork = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.045, 8), goldMat);
+    vialCork.position.set(-0.27, 0.94, 0.13);
+    body.add(vialCork);
+
+    // Armored beveled chest cuirass ribs + filigree collar gorget (modern MMORPG layering)
+    const gorget = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.032, 10, 24), goldMat);
+    gorget.rotation.x = Math.PI / 2;
+    gorget.position.y = 1.44;
+    body.add(gorget);
+    const chestPlate = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.255, 0.215, 0.22, 18, 1, false, -0.9, 1.8),
+      hero.id === 'guardian' || hero.id === 'duelist' ? steelMat : darkIronMat
+    );
+    chestPlate.position.set(0, 1.24, 0.035);
+    chestPlate.castShadow = true;
+    body.add(chestPlate);
+    const chestBrooch = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), crystalMat);
+    chestBrooch.position.set(0, 1.32, 0.285);
+    body.add(chestBrooch);
+
+    // Class-unique layered MMORPG shoulder pauldrons & back gear silhouettes!
+    const buildPauldron = (dir: number, useSteel: boolean, ornateWing = false) => {
+      const pGrp = new THREE.Group();
+      pGrp.position.set(dir * 0.36, -0.06, 0);
+      pGrp.rotation.z = dir * -0.34;
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.165, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        useSteel ? steelMat : darkIronMat
+      );
+      dome.scale.set(1.06, 0.85, 1.12);
+      dome.castShadow = true;
+      pGrp.add(dome);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.022, 8, 20), goldMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.005;
+      pGrp.add(rim);
+      const stud = new THREE.Mesh(new THREE.OctahedronGeometry(0.034, 0), goldMat);
+      stud.position.set(dir * 0.06, 0.12, 0.11);
+      pGrp.add(stud);
+      if (ornateWing) {
+        const wing = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.22, 6), goldMat);
+        wing.position.set(dir * 0.13, 0.16, -0.02);
+        wing.rotation.z = dir * -0.7;
+        pGrp.add(wing);
+      }
+      mantleGroup.add(pGrp);
+    };
+
+    if (hero.id === 'guardian') {
+      buildPauldron(-1, true, true);
+      buildPauldron(1, true, true);
+      // Heroic royal knight back cape
+      const cape = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 0.92, 16, 1, true, Math.PI * 0.72, Math.PI * 0.56), liningMat);
+      cape.position.set(0, -0.45, -0.2);
+      cape.rotation.x = 0.14;
+      cape.castShadow = true;
+      mantleGroup.add(cape);
+    } else if (hero.id === 'arcanist') {
+      buildPauldron(-1, false, false);
+      buildPauldron(1, false, false);
+      // Floating shoulder rune crystals + hip grimoire tome
+      for (const dir of [-1, 1]) {
+        const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), crystalMat);
+        orb.position.set(dir * 0.46, 0.12, -0.04);
+        mantleGroup.add(orb);
+      }
+      const tome = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.06), liningMat);
+      tome.position.set(-0.32, 0.9, -0.06);
+      tome.rotation.z = 0.22;
+      body.add(tome);
+      const tomeClasp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.072), goldMat);
+      tomeClasp.position.set(-0.28, 0.9, -0.06);
+      tomeClasp.rotation.z = 0.22;
+      body.add(tomeClasp);
+    } else if (hero.id === 'scout') {
+      buildPauldron(-1, false, false);
+      // Angled ranger leather quiver with feathered arrows!
+      const quiver = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.068, 0.56, 12), darkLeatherMat);
+      quiver.position.set(-0.14, -0.18, -0.34);
+      quiver.rotation.z = -0.42;
+      quiver.rotation.x = 0.14;
+      quiver.castShadow = true;
+      mantleGroup.add(quiver);
+      const qRim = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.015, 8, 14), goldMat);
+      qRim.position.set(-0.26, 0.06, -0.31);
+      qRim.rotation.x = Math.PI / 2;
+      qRim.rotation.y = 0.42;
+      mantleGroup.add(qRim);
+      for (let a = 0; a < 3; a++) {
+        const fletch = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.12, 5), liningMat);
+        fletch.position.set(-0.29 + a * 0.045, 0.15 + (a % 2) * 0.03, -0.31 - a * 0.02);
+        fletch.rotation.z = -0.42;
+        mantleGroup.add(fletch);
+      }
+    } else if (hero.id === 'weaver') {
+      // Draped twin silk sash ribbons with jade pearl tips
+      for (const dir of [-1, 1]) {
+        const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.68, 0.016), liningMat);
+        ribbon.position.set(dir * 0.24, -0.34, -0.28);
+        ribbon.rotation.z = dir * -0.16;
+        ribbon.rotation.x = 0.18;
+        mantleGroup.add(ribbon);
+        const bead = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), crystalMat);
+        bead.position.set(dir * 0.3, -0.68, -0.34);
+        mantleGroup.add(bead);
+      }
+    } else {
+      // Duelist asymmetric gilded fencing pauldron + trailing crimson sash
+      buildPauldron(1, true, true);
+      const sash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.64, 0.022), liningMat);
+      sash.position.set(-0.22, -0.28, -0.26);
+      sash.rotation.z = 0.28;
+      sash.rotation.x = 0.22;
+      skirtGroup.add(sash);
+    }
+
     // ===== 4. LUSH LAYERED FEATHER SHOULDER MANTLE (FRONT + BACK!) =====
     mantleGroup.position.set(0, 1.43, 0);
     const featherGeoSmall = createFeatherGeo(0.32, 0.13);
@@ -1411,18 +1591,19 @@ export function createDetailedHeroModel(
     hairCap.castShadow = true;
     headGroup.add(hairCap);
 
-    // Sculpted back & side bob locks wrapping smoothly around head (glossy silhouette!)
+    // Sculpted back & side bob locks in articulated pivot groups for dynamic hair physics!
+    hairBackGroup.position.set(0, 0.48, -0.14);
     const lockBackGeo = createHairLockGeo(0.56, 0.24, 0.09);
     const backLocks = 11;
     for (let i = 0; i < backLocks; i++) {
       const a = Math.PI * 0.42 + (i / (backLocks - 1)) * Math.PI * 1.16;
       const lock = new THREE.Mesh(lockBackGeo, hairMat);
-      lock.position.set(Math.sin(a) * 0.38, 0.46, Math.cos(a) * 0.36);
+      lock.position.set(Math.sin(a) * 0.38, -0.02, Math.cos(a) * 0.36 + 0.14);
       lock.rotation.order = 'YXZ';
       lock.rotation.y = a;
       lock.rotation.x = 0.06;
       lock.castShadow = true;
-      headGroup.add(lock);
+      hairBackGroup.add(lock);
     }
 
     // Layered forehead bangs framing the big expressive eyes
@@ -1435,15 +1616,16 @@ export function createDetailedHeroModel(
       headGroup.add(bang);
     }
 
-    // Longer tapered cheek-framing side locks
+    // Longer tapered cheek-framing side locks (gentle breeze & movement sway)
+    sideLocksGroup.position.set(0, 0.5, 0.12);
     const sideLockGeo = createHairLockGeo(0.54, 0.15, 0.06);
     for (const dir of [-1, 1]) {
       const sl = new THREE.Mesh(sideLockGeo, hairMat);
-      sl.position.set(dir * 0.35, 0.48, 0.16);
+      sl.position.set(dir * 0.35, -0.02, 0.04);
       sl.rotation.y = dir * 0.9;
       sl.rotation.z = dir * -0.1;
       sl.castShadow = true;
-      headGroup.add(sl);
+      sideLocksGroup.add(sl);
     }
 
     // Signature Flower + Golden Wheat / Leaf Hair Ornament (left temple like frame 00:00!)
@@ -1513,6 +1695,8 @@ export function createDetailedHeroModel(
     root,
     body,
     headGroup,
+    hairBackGroup,
+    sideLocksGroup,
     mantleGroup,
     skirtGroup,
     leftLegPivot,

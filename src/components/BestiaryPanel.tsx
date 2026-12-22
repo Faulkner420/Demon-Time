@@ -32,7 +32,7 @@ interface BestiaryPanelProps {
   onUpdateSave: (updater: (prev: PersistentSave) => PersistentSave) => void;
 }
 
-type BestiaryFilter = 'all' | 'monsters' | 'elites' | 'bosses' | 'claimable';
+type BestiaryFilter = 'all' | 'monsters' | 'elites' | 'rifts' | 'bosses' | 'claimable';
 
 function rankAccent(rank: BestiaryEntry['rank']): string {
   switch (rank) {
@@ -297,7 +297,21 @@ function MonsterCrestGlyph({
           <circle cx="37" cy="27" r="2.5" fill="#fff0a6" />
         </>
       )}
-      {entry.shape === 'boss' && (
+      {entry.shape === 'boss' && entry.isRiftGuardian && (
+        <>
+          <circle cx="32" cy="32" r="21" fill="none" stroke={discovered ? '#c084fc' : '#4a5550'} strokeWidth="2.4" strokeDasharray="7 4" />
+          <path
+            d="M32 9 L46 26 L38 54 L32 45 L26 54 L18 26 Z"
+            fill={fillColor}
+            stroke={discovered ? '#f0abfc' : strokeColor}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path d="M32 18 L38 32 L32 42 L26 32 Z" fill={discovered ? '#e879f9' : '#303b36'} />
+          <circle cx="32" cy="31" r="3" fill={discovered ? '#ffffff' : '#63706a'} />
+        </>
+      )}
+      {entry.shape === 'boss' && !entry.isRiftGuardian && (
         <>
           <path
             d="M12 20 L22 28 L32 8 L42 28 L52 20 L48 44 L32 56 L16 44 Z"
@@ -336,11 +350,13 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
   const counts = useMemo(() => {
     let monsters = 0;
     let elites = 0;
+    let rifts = 0;
     let bosses = 0;
     let claimableEntries = 0;
     let totalClaimableCrystals = 0;
     for (const entry of BESTIARY_ENTRIES) {
-      if (entry.isBoss) bosses += 1;
+      if (entry.isRiftGuardian) rifts += 1;
+      else if (entry.isBoss) bosses += 1;
       else if (entry.isElite) elites += 1;
       else monsters += 1;
       const kills = getBestiaryEntryKills(entry.id, save);
@@ -350,14 +366,15 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
         totalClaimableCrystals += reward;
       }
     }
-    return { monsters, elites, bosses, claimableEntries, totalClaimableCrystals };
+    return { monsters, elites, rifts, bosses, claimableEntries, totalClaimableCrystals };
   }, [save, claimedSet]);
 
   const filteredEntries = useMemo(() => {
     return BESTIARY_ENTRIES.filter((entry) => {
       if (filter === 'monsters') return !entry.isBoss && !entry.isElite;
       if (filter === 'elites') return Boolean(entry.isElite);
-      if (filter === 'bosses') return entry.isBoss;
+      if (filter === 'rifts') return Boolean(entry.isRiftGuardian);
+      if (filter === 'bosses') return entry.isBoss && !entry.isRiftGuardian;
       if (filter === 'claimable') {
         const kills = getBestiaryEntryKills(entry.id, save);
         return getEntryClaimableCrystals(entry, kills, claimedSet) > 0;
@@ -452,7 +469,7 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
                 Bestiary Codex
               </h2>
               <p className="text-xs text-[#bfb59f] mt-0.5">
-                Inspect defeated monsters, Elite Commanders, and Sovereign Bosses in interactive 360° 3D, study weaknesses, and claim crystal rewards.
+                Inspect defeated monsters, Elite Commanders, Rift Guardians, and Final Sovereigns in interactive 360° 3D, study weaknesses, and claim crystal rewards.
               </p>
             </div>
           </div>
@@ -484,7 +501,8 @@ export function BestiaryPanel({ save, onUpdateSave }: BestiaryPanelProps) {
                 { id: 'all', label: `All (${stats.total})` },
                 { id: 'monsters', label: `Monsters (${counts.monsters})` },
                 { id: 'elites', label: `Elites (${counts.elites})` },
-                { id: 'bosses', label: `Bosses (${counts.bosses})` },
+                { id: 'rifts', label: `Rift Guardians (${counts.rifts})` },
+                { id: 'bosses', label: `Sovereigns (${counts.bosses})` },
                 {
                   id: 'claimable',
                   label: `Ready (${counts.claimableEntries})`,

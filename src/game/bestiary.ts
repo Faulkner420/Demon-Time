@@ -1,4 +1,4 @@
-import { BIOMES, ELEMENT_META, ENEMY_ARCHETYPES } from './data';
+import { BIOMES, ELEMENT_META, ENEMY_ARCHETYPES, RIFT_GUARDIAN_NAMES } from './data';
 import type { ElementType, EnemyArchetype, PersistentSave } from './types';
 
 export interface BestiaryTier {
@@ -280,19 +280,18 @@ export const BESTIARY_ENTRIES: BestiaryEntry[] = [
     };
   }),
   ...BIOMES.map((biome) => {
-    const elMeta = ELEMENT_META[biome.bossElement];
     const scale = 1 + (biome.recommendedLevel - 1) * 0.3;
     return {
       id: `rift_${biome.id}`,
-      name: `${elMeta.name} Rift Guardian`,
+      name: RIFT_GUARDIAN_NAMES[biome.id],
       isElite: false,
       isRiftGuardian: true,
       isBoss: true,
       rank: 'Rift Guardian' as const,
       element: biome.bossElement,
       shape: 'boss' as const,
-      color: elMeta.color,
-      accent: '#a78bfa',
+      color: '#52348f',
+      accent: '#c084fc',
       hp: Math.round(1200 * scale),
       damage: Math.round(28 * scale),
       speed: 80,

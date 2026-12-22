@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play,
@@ -22,6 +22,8 @@ import {
   ChevronRight,
   Save,
   Cloud,
+  Store,
+  Calendar,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
@@ -59,10 +61,21 @@ import { HeroesPanel } from './HeroesPanel';
 import { PlayHeroStage3D } from './PlayHeroStage3D';
 import { AudioSettingsPopover } from './AudioSettingsPopover';
 import { SaveBackupPopover } from './SaveBackupPopover';
+import { LeaderboardPanel } from './LeaderboardPanel';
+import { getActiveWeeklyChallenge, type WeeklyChallenge } from '../game/weeklyChallenge';
+
+const LazyMarketPanel = lazy(() =>
+  import('./MarketPanel').then((m) => ({ default: m.MarketPanel }))
+);
 
 interface TitleMenuProps {
   save: PersistentSave;
-  onStartRun: (heroId: HeroId, biomeId: BiomeId, difficulty: DifficultyMode) => void;
+  onStartRun: (
+    heroId: HeroId,
+    biomeId: BiomeId,
+    difficulty: DifficultyMode,
+    weeklyChallenge?: WeeklyChallenge | null
+  ) => void;
   onUpdateSave: (updater: (prev: PersistentSave) => PersistentSave) => void;
   onToggleMute: () => void;
   onUnlockAudio?: () => void;
@@ -88,10 +101,13 @@ export function TitleMenu({
   authReady = false,
 }: TitleMenuProps) {
   const [tab, setTab] = useState<MenuTab>('play');
+  const [gearSubTab, setGearSubTab] = useState<'bag' | 'forge' | 'relics'>('bag');
   const [forgeTargetUid, setForgeTargetUid] = useState<string | undefined>(undefined);
   const [achInitialSubTab, setAchInitialSubTab] = useState<AchievementsSubTab>('achievements');
   const [audioOpen, setAudioOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const weeklyChallenge = getActiveWeeklyChallenge();
 
   const selectedHero = getHeroById(save.selectedHero);
   const selectedBiome = BIOMES.find((b) => b.id === save.selectedBiome) ?? BIOMES[0];
@@ -104,7 +120,8 @@ export function TitleMenu({
 
   const handleOpenForge = (gearUid?: string) => {
     setForgeTargetUid(gearUid);
-    setTab('forge');
+    setGearSubTab('forge');
+    setTab('gear');
   };
 
   const navItems = [
@@ -112,9 +129,7 @@ export function TitleMenu({
     { id: 'heroes' as MenuTab, label: 'Heroes', icon: Shield, badge: 0 },
     { id: 'creatures' as MenuTab, label: 'Companions', icon: Sparkles, badge: 0 },
     { id: 'bounties' as MenuTab, label: 'Bounties', icon: ScrollText, badge: claimableBounties },
-    { id: 'gear' as MenuTab, label: 'Gear', icon: Backpack, badge: 0 },
-    { id: 'forge' as MenuTab, label: 'Forge', icon: Hammer, badge: 0 },
-    { id: 'achievements' as MenuTab, label: 'Relics', icon: Trophy, badge: claimableAchievements },
+    { id: 'gear' as MenuTab, label: 'Gear', icon: Backpack, badge: claimableAchievements },
     { id: 'bestiary' as MenuTab, label: 'Bestiary', icon: BookOpen, badge: claimableBestiary },
   ];
 
@@ -125,9 +140,6 @@ export function TitleMenu({
     shiny: save.shinyCreatures.includes(id),
     level: getCompanionLevel(save, id),
   }));
-  const activeCreatureId = activeCompanionIds[0] ?? 'capy_sage';
-  const activeCreature = activeCompanionList[0].def;
-  const activeCreatureShiny = activeCompanionList[0].shiny;
   const heroVisualMods = computeHeroVisualMods(save);
 
   return (
@@ -169,10 +181,9 @@ export function TitleMenu({
               <button
                 key={id}
                 onClick={() => {
-                  if (id === 'achievements') setAchInitialSubTab('achievements');
                   setTab(id);
                 }}
-                className={`relative h-full flex items-center gap-1.5 px-2.5 md:px-3 text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`relative h-full flex items-center gap-1.5 px-3 md:px-4 text-[13px] font-semibold tracking-wide whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active ? 'text-white' : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
@@ -413,7 +424,8 @@ export function TitleMenu({
                               type="button"
                               onClick={() => {
                                 setAchInitialSubTab('loadout');
-                                setTab('achievements');
+                                setGearSubTab('relics');
+                                setTab('gear');
                               }}
                               className="text-slate-400 hover:text-[#fbbf24] transition-colors inline-flex items-center gap-0.5 font-mono-nums cursor-pointer"
                             >
@@ -425,7 +437,8 @@ export function TitleMenu({
                             type="button"
                             onClick={() => {
                               setAchInitialSubTab('loadout');
-                              setTab('achievements');
+                              setGearSubTab('relics');
+                              setTab('gear');
                             }}
                             className="w-full grid grid-cols-3 gap-2 text-left cursor-pointer"
                           >
@@ -516,6 +529,35 @@ export function TitleMenu({
                       <Play className="w-5 h-5 fill-current shrink-0" />
                       <span className="truncate">Play · {selectedBiome.name}</span>
                     </button>
+
+                    {/* Community Discord (blue) & Market (yellowish-orange) Buttons */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <a
+                        href="https://discord.gg/rnPNbWQfB4"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group py-2.5 px-3 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] active:scale-[0.98] text-white font-display text-xs sm:text-sm font-bold tracking-wide flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(88,101,242,0.34)] border border-white/15 transition-all"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="currentColor"
+                          className="w-4 h-4 shrink-0"
+                          aria-hidden="true"
+                        >
+                          <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+                        </svg>
+                        <span>Discord</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setTab('market')}
+                        className="group py-2.5 px-3 rounded-lg bg-gradient-to-r from-[#f59e0b] to-[#ea8a0c] hover:from-[#fbbf24] hover:to-[#f59e0b] active:scale-[0.98] text-[#1a1102] font-display text-xs sm:text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(245,158,11,0.34)] border border-[#fde68a]/45 transition-all cursor-pointer"
+                      >
+                        <Store className="w-4 h-4 shrink-0" />
+                        <span>Market</span>
+                      </button>
+                    </div>
+
                     <div className="flex items-center justify-between text-xs text-slate-400 px-0.5">
                       <span>WASD / Arrows · Space to Dash</span>
                       <button
@@ -550,7 +592,52 @@ export function TitleMenu({
                       <span>{save.totalKills.toLocaleString()} Kills</span>
                       <span className="text-white/20">/</span>
                       <span className="text-[#34d399] font-semibold">{save.clearedBiomes.length} of 6 Cleared</span>
+                      <button
+                        type="button"
+                        onClick={() => setLeaderboardOpen(true)}
+                        className="ml-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#fbbf24]/15 hover:bg-[#fbbf24]/25 border border-[#fbbf24]/40 text-[#fde68a] font-sans text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        <Trophy className="w-3.5 h-3.5" />
+                        <span>Ranks</span>
+                      </button>
                     </div>
+                  </div>
+
+                  {/* Weekly Challenge Card */}
+                  <div
+                    className="rounded-xl p-3.5 border bg-[#0b131d]/85 flex flex-wrap items-center justify-between gap-3"
+                    style={{ borderColor: `${weeklyChallenge.accentColor}4d` }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="text-[11px] font-mono-nums font-bold uppercase tracking-wider flex items-center gap-1.5"
+                        style={{ color: weeklyChallenge.accentColor }}
+                      >
+                        <Calendar className="w-3.5 h-3.5 shrink-0" />
+                        <span>{weeklyChallenge.weekKey} · {weeklyChallenge.modifierName}</span>
+                      </div>
+                      <div className="text-sm font-bold text-white mt-0.5 truncate">
+                        {weeklyChallenge.title} — {BIOMES.find((b) => b.id === weeklyChallenge.biomeId)?.name} ({weeklyChallenge.difficulty.toUpperCase()})
+                      </div>
+                      <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">
+                        {weeklyChallenge.description} Bonus clear: +{weeklyChallenge.bonusEssence} Essence, +{weeklyChallenge.bonusCrystals} Crystals.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStartRun(
+                          save.selectedHero,
+                          weeklyChallenge.biomeId,
+                          weeklyChallenge.difficulty,
+                          weeklyChallenge
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current text-[#fbbf24]" />
+                      <span>Run Weekly</span>
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 flex-1">
@@ -652,38 +739,125 @@ export function TitleMenu({
             )}
 
             {tab === 'gear' && (
-              <GearBagPanel
-                key="gear"
-                save={save}
-                onUpdateSave={onUpdateSave}
-                onOpenForge={handleOpenForge}
-              />
-            )}
+              <motion.div
+                key="gear-hub"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-5"
+              >
+                {/* Clean Sub-Tab Bar inside Gear: Gear Bag / Forge / Relics */}
+                <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0a0f15]/90 border border-white/[0.09] backdrop-blur-md shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
+                    {(
+                      [
+                        { id: 'bag', label: 'Gear Bag', icon: Backpack, badge: 0 },
+                        { id: 'forge', label: 'Forge', icon: Hammer, badge: 0 },
+                        { id: 'relics', label: 'Relics', icon: Trophy, badge: claimableAchievements },
+                      ] as const
+                    ).map(({ id, label, icon: SubIcon, badge }) => {
+                      const active = gearSubTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            if (id === 'relics') setAchInitialSubTab('achievements');
+                            setGearSubTab(id);
+                          }}
+                          className={`relative px-4 py-2 rounded-lg text-xs sm:text-[13px] font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
+                            active ? 'text-[#1a1102]' : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="dt-gear-subtab-pill"
+                              transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                              className="absolute inset-0 rounded-lg bg-gradient-to-r from-[#fde047] via-[#fbbf24] to-[#f59e0b] shadow-[0_4px_16px_rgba(245,158,11,0.35)]"
+                            />
+                          )}
+                          <SubIcon className="relative z-10 w-4 h-4 shrink-0" />
+                          <span className="relative z-10">{label}</span>
+                          {badge > 0 && (
+                            <span
+                              className={`relative z-10 font-mono-nums text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                                active
+                                  ? 'bg-[#1a1102]/20 text-[#1a1102]'
+                                  : 'bg-[#fbbf24]/20 text-[#fbbf24]'
+                              }`}
+                            >
+                              {badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            {tab === 'forge' && (
-              <ForgeGemsPanel
-                key="forge"
-                save={save}
-                onUpdateSave={onUpdateSave}
-                initialGearUid={forgeTargetUid}
-              />
-            )}
+                {gearSubTab === 'bag' && (
+                  <GearBagPanel
+                    key="gear-bag"
+                    save={save}
+                    onUpdateSave={onUpdateSave}
+                    onOpenForge={handleOpenForge}
+                  />
+                )}
 
-            {tab === 'achievements' && (
-              <AchievementsRelicsPanel
-                key={`achievements_${achInitialSubTab}`}
-                save={save}
-                onUpdateSave={onUpdateSave}
-                initialSubTab={achInitialSubTab}
-              />
+                {gearSubTab === 'forge' && (
+                  <ForgeGemsPanel
+                    key="gear-forge"
+                    save={save}
+                    onUpdateSave={onUpdateSave}
+                    initialGearUid={forgeTargetUid}
+                  />
+                )}
+
+                {gearSubTab === 'relics' && (
+                  <AchievementsRelicsPanel
+                    key={`gear-relics_${achInitialSubTab}`}
+                    save={save}
+                    onUpdateSave={onUpdateSave}
+                    initialSubTab={achInitialSubTab}
+                  />
+                )}
+              </motion.div>
             )}
 
             {tab === 'bestiary' && (
               <BestiaryPanel key="bestiary" save={save} onUpdateSave={onUpdateSave} />
             )}
+
+            {tab === 'market' && (
+              <Suspense
+                key="market"
+                fallback={
+                  <div className="lumanto-panel rounded-2xl p-12 text-center text-sm text-slate-300">
+                    Loading Market...
+                  </div>
+                }
+              >
+                <LazyMarketPanel save={save} onBack={() => setTab('play')} />
+              </Suspense>
+            )}
           </AnimatePresence>
         </div>
       </main>
+
+      <LeaderboardPanel
+        open={leaderboardOpen}
+        onClose={() => setLeaderboardOpen(false)}
+        cloudUser={cloudUser}
+        onStartWeekly={() =>
+          onStartRun(
+            save.selectedHero,
+            weeklyChallenge.biomeId,
+            weeklyChallenge.difficulty,
+            weeklyChallenge
+          )
+        }
+      />
     </div>
   );
 }

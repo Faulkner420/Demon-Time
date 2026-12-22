@@ -14,7 +14,7 @@ import {
 } from './models3d';
 import { ELEMENT_META } from './data';
 import { getTerrainDetailNormalMap, getTerrainRoughnessMap } from './textures3d';
-import type { BiomeDefinition, BiomeId, CreatureDefinition, ElementType, EnemyArchetype, HeroDefinition } from './types';
+import type { BiomeDefinition, BiomeId, CreatureDefinition, ElementType, EnemyArchetype, GraphicsQuality, HeroDefinition } from './types';
 import {
   createAoERingVfx,
   createBoltSegment,
@@ -180,6 +180,7 @@ export interface RenderEnemyState {
   shock: number;
   isElite: boolean;
   isBoss: boolean;
+  isFinalBoss?: boolean;
 }
 
 export interface RenderCompanionState {
@@ -439,6 +440,20 @@ export class WorldRenderer3D {
   private baseSunIntensity = 2.35;
   private baseHemiIntensity = 1.05;
   private baseHorizonColor = new THREE.Color(0xb4cfa8);
+  private grassMesh: THREE.InstancedMesh;
+  private grassMat: THREE.MeshStandardMaterial;
+  private flowerMesh: THREE.InstancedMesh;
+  private flowerMat: THREE.MeshStandardMaterial;
+  private pebbleMesh: THREE.InstancedMesh;
+  private pebbleMat: THREE.MeshStandardMaterial;
+  private grassWindUniform = { value: 0 };
+  private grassCenterX = 9999;
+  private grassCenterZ = 9999;
+  private grassThemeA = new THREE.Color(0x4d8a42);
+  private grassThemeB = new THREE.Color(0x7ab852);
+  private flowerAccent = new THREE.Color(0xfbbf24);
+  private graphicsQuality: GraphicsQuality = 'high';
+  private maxParticleDraw = 420;
 
   // WoW / Azeroth Survivors Camera Rig state
   public camYaw = 0; // radians around player (0 = looking North / -Z)
@@ -482,7 +497,7 @@ export class WorldRenderer3D {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.24;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -521,14 +536,17 @@ export class WorldRenderer3D {
     // Perspective camera matching classic Azeroth Survivors / WoW ARPG feel
     this.camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.5, 220);
 
-    // Atmospheric gradient sky dome
-    const skyGeo = new THREE.SphereGeometry(165, 20, 14);
+    // Atmospheric MMORPG sky dome with sun disc, Mie scattering glow & slow drifting painterly clouds
+    const skyGeo = new THREE.SphereGeometry(165, 24, 16);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
         topColor: { value: new THREE.Color(0x3b6e9c) },
         horizonColor: { value: new THREE.Color(0xb4cfa8) },
+        sunColor: { value: new THREE.Color(0xfff0c2) },
+        sunDir: { value: new THREE.Vector3(22, 34, 18).normalize() },
+        uTime: { value: 0 },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -541,11 +559,64 @@ export class WorldRenderer3D {
       fragmentShader: `
         uniform vec3 topColor;
         uniform vec3 horizonColor;
+        uniform vec3 sunColor;
+        uniform vec3 sunDir;
+        uniform float uTime;
         varying vec3 vWorldPos;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float amp = 0.5;
+          for (int i = 0; i < 3; i++) {
+            v += amp * vnoise(p);
+            p *= 2.03;
+            amp *= 0.5;
+          }
+          return v;
+        }
+
         void main() {
-          float h = normalize(vWorldPos).y;
-          float t = smoothstep(-0.08, 0.65, h);
-          gl_FragColor = vec4(mix(horizonColor, topColor, t), 1.0);
+          vec3 dir = normalize(vWorldPos);
+          float h = dir.y;
+          float t = smoothstep(-0.08, 0.68, h);
+          vec3 sky = mix(horizonColor, topColor, t);
+
+          // Soft atmospheric horizon haze band
+          float band = exp(-max(h, 0.0) * 6.5);
+          sky = mix(sky, mix(horizonColor, sunColor, 0.25), band * 0.45);
+
+          // Stylized painterly drifting cloud wisps above horizon
+          if (h > 0.02) {
+            vec2 cloudUv = dir.xz / (h + 0.28) * 1.45 + vec2(uTime * 0.014, uTime * 0.008);
+            float cl = fbm(cloudUv);
+            float cloudMask = smoothstep(0.46, 0.78, cl) * smoothstep(0.02, 0.22, h) * (1.0 - smoothstep(0.65, 0.98, h) * 0.4);
+            vec3 cloudCol = mix(horizonColor * 1.12, sunColor * 1.08, 0.58);
+            sky = mix(sky, cloudCol, cloudMask * 0.42);
+          }
+
+          // Warm Mie sun halo & crisp glowing sun disc
+          float sunDot = max(dot(dir, normalize(sunDir)), 0.0);
+          sky += sunColor * pow(sunDot, 10.0) * 0.34;
+          sky += sunColor * smoothstep(0.9965, 0.9992, sunDot) * 1.25;
+
+          gl_FragColor = vec4(sky, 1.0);
         }
       `,
     });
@@ -594,6 +665,95 @@ export class WorldRenderer3D {
     this.terrainMesh = new THREE.Mesh(this.terrainGeo, this.terrainMat);
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
+
+    // Instanced wind-swaying biome grass tuft carpet (5 tapered lush blades per tuft + GPU wind wave)
+    const grassGridSide = this.isSoftwareGl ? 13 : 21; // 169 or 441 world-locked meadow cells
+    const grassCount = grassGridSide * grassGridSide;
+    const tuftPositions: number[] = [];
+    const tuftNormals: number[] = [];
+    const bladeCount = 5;
+    for (let bi = 0; bi < bladeCount; bi++) {
+      const ang = (bi / bladeCount) * Math.PI * 2 + (bi % 2) * 0.25;
+      const c = Math.cos(ang);
+      const s = Math.sin(ang);
+      const bw = 0.19 + (bi % 2) * 0.04;
+      const bh = 0.5 + (bi % 3) * 0.11;
+      const lean = 0.14 + (bi % 2) * 0.05;
+      const offX = c * 0.08;
+      const offZ = s * 0.08;
+      tuftPositions.push(
+        offX - c * bw, 0, offZ - s * bw,
+        offX + c * bw, 0, offZ + s * bw,
+        offX - s * lean, bh, offZ + c * lean
+      );
+      tuftNormals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    }
+    const grassGeo = new THREE.BufferGeometry();
+    grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(tuftPositions, 3));
+    grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(tuftNormals, 3));
+    this.grassMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.72,
+      metalness: 0.03,
+      side: THREE.DoubleSide,
+    });
+    this.grassMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = this.grassWindUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uWindTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           #ifdef USE_INSTANCING
+             float hWeight = clamp(position.y * 1.65, 0.0, 1.0);
+             vec4 wOrigin = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+             float gust = sin(uWindTime * 2.1 + wOrigin.x * 0.24 + wOrigin.z * 0.19)
+                        + 0.45 * cos(uWindTime * 3.4 - wOrigin.x * 0.35 + wOrigin.z * 0.28);
+             transformed.x += gust * 0.13 * hWeight * hWeight;
+             transformed.z += gust * 0.08 * hWeight * hWeight;
+           #endif`
+        );
+    };
+    this.grassMesh = new THREE.InstancedMesh(grassGeo, this.grassMat, grassCount);
+    this.grassMesh.frustumCulled = false;
+    this.grassMesh.receiveShadow = true;
+    this.grassMesh.castShadow = false;
+    this.scene.add(this.grassMesh);
+    this.disposables.push(grassGeo, this.grassMat);
+
+    // Instanced stylized biome wildflowers / glowing mana blooms nestled among grass
+    const flowerCount = this.isSoftwareGl ? 60 : 140;
+    const flowerGeo = new THREE.DodecahedronGeometry(0.14, 0);
+    flowerGeo.scale(1.15, 0.55, 1.15);
+    this.flowerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.55,
+      metalness: 0.04,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.14,
+    });
+    this.flowerMesh = new THREE.InstancedMesh(flowerGeo, this.flowerMat, flowerCount);
+    this.flowerMesh.frustumCulled = false;
+    this.flowerMesh.castShadow = false;
+    this.flowerMesh.receiveShadow = false;
+    this.scene.add(this.flowerMesh);
+    this.disposables.push(flowerGeo, this.flowerMat);
+
+    // Instanced low-poly ground pebbles & road stepping stones for crisp micro-terrain detail
+    const pebbleCount = this.isSoftwareGl ? 70 : 160;
+    const pebbleGeo = new THREE.DodecahedronGeometry(0.22, 0);
+    pebbleGeo.scale(1.25, 0.42, 0.96);
+    this.pebbleMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa096,
+      roughness: 0.86,
+      metalness: 0.08,
+    });
+    this.pebbleMesh = new THREE.InstancedMesh(pebbleGeo, this.pebbleMat, pebbleCount);
+    this.pebbleMesh.frustumCulled = false;
+    this.pebbleMesh.receiveShadow = true;
+    this.pebbleMesh.castShadow = false;
+    this.scene.add(this.pebbleMesh);
+    this.disposables.push(pebbleGeo, this.pebbleMat);
 
     // Highly detailed smooth-shaded PBR hero class rig
     this.heroRig = createDetailedHeroModel(initialHero);
@@ -697,7 +857,14 @@ export class WorldRenderer3D {
 
     this.skyMat.uniforms.topColor.value.setHex(theme.skyTop);
     this.skyMat.uniforms.horizonColor.value.setHex(theme.skyHorizon);
+    this.skyMat.uniforms.sunColor.value.setHex(theme.sunColor);
     this.baseHorizonColor.setHex(theme.skyHorizon);
+    this.grassThemeA.set(theme.foliageA);
+    this.grassThemeB.set(theme.foliageB);
+    this.flowerAccent.set(biome.accentColor);
+    this.flowerMat.emissive.set(biome.accentColor);
+    this.grassCenterX = 9999;
+    this.grassCenterZ = 9999;
     this.scene.fog = new THREE.FogExp2(theme.fogColor, theme.fogDensity);
     this.sunLight.color.setHex(theme.sunColor);
     this.sunLight.intensity = theme.sunIntensity;
@@ -720,6 +887,43 @@ export class WorldRenderer3D {
     this.chunkGroups.clear();
     this.terrainCenterX = 9999;
     this.terrainCenterZ = 9999;
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality) {
+    this.graphicsQuality = quality;
+    const dpr = window.devicePixelRatio || 1;
+    if (quality === 'low') {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+      this.grassMesh.visible = false;
+      this.flowerMesh.visible = false;
+      this.pebbleMesh.visible = false;
+      this.maxParticleDraw = 140;
+    } else if (quality === 'medium') {
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, 1.5));
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+      this.sunLight.castShadow = !this.isSoftwareGl;
+      this.grassMesh.visible = true;
+      this.flowerMesh.visible = false;
+      this.pebbleMesh.visible = false;
+      this.maxParticleDraw = 260;
+    } else {
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, 2));
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+      this.sunLight.castShadow = !this.isSoftwareGl;
+      this.grassMesh.visible = true;
+      this.flowerMesh.visible = true;
+      this.pebbleMesh.visible = true;
+      this.maxParticleDraw = 420;
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.grassCenterX = 9999;
+    this.grassCenterZ = 9999;
+  }
+
+  public getGraphicsQuality(): GraphicsQuality {
+    return this.graphicsQuality;
   }
 
   public resize(w: number, h: number) {
@@ -859,6 +1063,105 @@ export class WorldRenderer3D {
     this.terrainGeo.computeVertexNormals();
   }
 
+  private updateGrassCarpet(centerX: number, centerZ: number) {
+    const step = 4;
+    const snapX = Math.floor(centerX / step) * step;
+    const snapZ = Math.floor(centerZ / step) * step;
+    if (Math.abs(snapX - this.grassCenterX) < 0.1 && Math.abs(snapZ - this.grassCenterZ) < 0.1) return;
+    this.grassCenterX = snapX;
+    this.grassCenterZ = snapZ;
+
+    const grassCount = this.grassMesh.count;
+    const side = Math.round(Math.sqrt(grassCount));
+    const half = Math.floor(side / 2);
+    const cellSpacing = 2.65;
+    const baseCellX = Math.round(snapX / cellSpacing);
+    const baseCellZ = Math.round(snapZ / cellSpacing);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    const warmBloom = new THREE.Color(0xfff1a8);
+    let gIdx = 0;
+    let fIdx = 0;
+    let pIdx = 0;
+    const fMax = this.flowerMesh.count;
+    const pMax = this.pebbleMesh.count;
+
+    for (let gz = -half; gz <= half && gIdx < grassCount; gz++) {
+      for (let gx = -half; gx <= half && gIdx < grassCount; gx++) {
+        const cellX = baseCellX + gx;
+        const cellZ = baseCellZ + gz;
+        const h1 = Math.sin(cellX * 127.1 + cellZ * 311.7) * 43758.5453;
+        const h2 = Math.sin(cellX * 269.5 + cellZ * 183.3) * 43758.5453;
+        const h3 = Math.sin(cellX * 419.2 + cellZ * 71.9) * 43758.5453;
+        const rx = h1 - Math.floor(h1);
+        const rz = h2 - Math.floor(h2);
+        const rf = h3 - Math.floor(h3);
+        const wx = cellX * cellSpacing + (rx - 0.5) * 2.25;
+        const wz = cellZ * cellSpacing + (rz - 0.5) * 2.25;
+
+        const roadA = Math.abs(Math.sin(wz * 0.032) * 14 - wx * 0.45);
+        const roadB = Math.abs(Math.cos(wx * 0.028 + 0.6) * 12 - wz * 0.42);
+        const onRoad = roadA < 2.25 || roadB < 2.0;
+        const wy = groundHeightAt(wx, wz);
+
+        // Scatter low-poly stepping stones & pebbles mostly near road verges
+        if (pIdx < pMax && ((onRoad && rf > 0.62) || (!onRoad && rf > 0.88))) {
+          const ps = 0.55 + rx * 0.95;
+          dummy.position.set(wx + (rz - 0.5) * 0.9, wy + 0.015, wz + (rx - 0.5) * 0.9);
+          dummy.rotation.set(0, rf * Math.PI * 2, 0);
+          dummy.scale.set(ps, ps * (0.7 + rz * 0.5), ps * (0.85 + rf * 0.4));
+          dummy.updateMatrix();
+          this.pebbleMesh.setMatrixAt(pIdx, dummy.matrix);
+          col.setHex(onRoad ? 0x9c8e78 : 0x7c8580).multiplyScalar(0.84 + rx * 0.34);
+          this.pebbleMesh.setColorAt(pIdx, col);
+          pIdx++;
+        }
+
+        if (onRoad) continue;
+
+        const sc = 0.78 + rx * 0.96;
+        dummy.position.set(wx, wy - 0.03, wz);
+        dummy.rotation.set(0, rx * Math.PI * 2, 0);
+        dummy.scale.set(sc, sc * (0.85 + rz * 0.68), sc);
+        dummy.updateMatrix();
+        this.grassMesh.setMatrixAt(gIdx, dummy.matrix);
+        col.copy(this.grassThemeA).lerp(this.grassThemeB, rz * 0.9);
+        col.multiplyScalar(0.86 + rx * 0.32);
+        this.grassMesh.setColorAt(gIdx, col);
+        gIdx++;
+
+        // Cluster stylized wildflowers & mana blooms gently beside meadow grass
+        if (fIdx < fMax && rf > 0.63) {
+          const fs = 0.75 + rz * 0.9;
+          dummy.position.set(wx + (rf - 0.5) * 0.85, wy + 0.24 + rx * 0.14, wz + (rx - 0.5) * 0.85);
+          dummy.rotation.set(rx * 0.25, rf * Math.PI * 2, rz * 0.25);
+          dummy.scale.setScalar(fs);
+          dummy.updateMatrix();
+          this.flowerMesh.setMatrixAt(fIdx, dummy.matrix);
+          col.copy(this.flowerAccent).lerp(warmBloom, rx > 0.55 ? 0.55 : 0.12);
+          col.multiplyScalar(0.95 + rz * 0.25);
+          this.flowerMesh.setColorAt(fIdx, col);
+          fIdx++;
+        }
+      }
+    }
+
+    // Hide unused instances cleanly below terrain
+    dummy.position.set(0, -100, 0);
+    dummy.scale.setScalar(0.001);
+    dummy.updateMatrix();
+    for (let j = gIdx; j < grassCount; j++) this.grassMesh.setMatrixAt(j, dummy.matrix);
+    for (let j = fIdx; j < fMax; j++) this.flowerMesh.setMatrixAt(j, dummy.matrix);
+    for (let j = pIdx; j < pMax; j++) this.pebbleMesh.setMatrixAt(j, dummy.matrix);
+
+    this.grassMesh.instanceMatrix.needsUpdate = true;
+    if (this.grassMesh.instanceColor) this.grassMesh.instanceColor.needsUpdate = true;
+    this.flowerMesh.instanceMatrix.needsUpdate = true;
+    if (this.flowerMesh.instanceColor) this.flowerMesh.instanceColor.needsUpdate = true;
+    this.pebbleMesh.instanceMatrix.needsUpdate = true;
+    if (this.pebbleMesh.instanceColor) this.pebbleMesh.instanceColor.needsUpdate = true;
+  }
+
   private updateWorldChunks(centerX: number, centerZ: number, biome: BiomeDefinition) {
     const chunkSize = CHUNK_SIZE;
     const radius = 3; // 7x7 chunks = 168m x 168m rich inhabited horizon
@@ -879,6 +1182,7 @@ export class WorldRenderer3D {
         const propList: { wx: number; wz: number; kind: string }[] = [];
         const colliders: WorldCollider[] = [];
         const shrineList: THREE.Group[] = [];
+        const treeList: THREE.Group[] = [];
         const sailList: THREE.Object3D[] = [];
         const flameList: THREE.Object3D[] = [];
         const occupiedSpots: { x: number; z: number; r: number }[] = [];
@@ -990,10 +1294,12 @@ export class WorldRenderer3D {
             kind = 'pine';
             obj = createStylizedTree('pine', theme.foliageA, theme.trunk, biome.accentColor);
             obj.scale.setScalar(0.8 + rand(i + 20) * 0.6);
+            treeList.push(obj);
           } else if (pick < 0.56) {
             kind = 'oak';
             obj = createStylizedTree('oak', theme.foliageB, theme.trunk, biome.accentColor);
             obj.scale.setScalar(0.78 + rand(i + 30) * 0.5);
+            treeList.push(obj);
           } else if (pick < 0.65) {
             kind = 'shrine';
             obj = createLandmark3D('shrine', biome.accentColor);
@@ -1099,6 +1405,7 @@ export class WorldRenderer3D {
         grp.userData.props = propList;
         grp.userData.colliders = colliders;
         grp.userData.shrines = shrineList;
+        grp.userData.trees = treeList;
         grp.userData.sails = sailList;
         grp.userData.flames = flameList;
         this.chunkGroups.set(key, grp);
@@ -1407,6 +1714,14 @@ export class WorldRenderer3D {
     this.heroRig.headGroup.rotation.x = -runFactor * 0.26 + breathe * 0.025;
     this.heroRig.headGroup.rotation.z = Math.sin(cycle * 0.5) * 0.035 * runFactor;
 
+    // Dynamic secondary hair physics reacting to movement stride, turning twist & attacks
+    this.heroRig.hairBackGroup.rotation.x =
+      0.04 + runFactor * 0.42 + Math.sin(state.elapsedTime * 5.8) * 0.055 * (0.45 + runFactor) + atkEnv * 0.24;
+    this.heroRig.hairBackGroup.rotation.z = Math.sin(cycle * 0.5) * 0.05 * runFactor - bodyTwist * 0.35;
+    this.heroRig.sideLocksGroup.rotation.x =
+      0.02 + runFactor * 0.22 + Math.cos(state.elapsedTime * 5.2) * 0.045 * (0.4 + runFactor);
+    this.heroRig.sideLocksGroup.rotation.z = Math.sin(cycle * 0.5) * 0.04 * runFactor - bodyTwist * 0.22;
+
     // Billowing feathered shoulder mantle & multi-tiered pleated skirt flutter
     this.heroRig.mantleGroup.rotation.x = runFactor * 0.22 + Math.sin(state.elapsedTime * 6.5) * 0.04 * (0.3 + runFactor);
     this.heroRig.skirtGroup.rotation.x = runFactor * 0.18 + Math.cos(cycle) * 0.05 * runFactor;
@@ -1537,15 +1852,17 @@ export class WorldRenderer3D {
     _lookAtPos.set(this.camFocusX, focusY, this.camFocusZ);
     this.camera.lookAt(_lookAtPos);
 
-    // Keep sky dome, sun light & shadow frustum locked smoothly around hero
+    // Keep sky dome, clouds, sun light & shadow frustum locked smoothly around hero
+    this.skyMat.uniforms.uTime.value = state.elapsedTime;
     const sky = this.scene.getObjectByName('skyDome');
     if (sky) sky.position.set(this.camFocusX, focusY, this.camFocusZ);
     this.sunLight.position.set(this.camFocusX + 20, focusY + 32, this.camFocusZ + 18);
     this.sunLight.target.position.set(this.camFocusX, focusY, this.camFocusZ);
     this.sunLight.target.updateMatrixWorld();
 
-    // Update rolling terrain & nearby chunks
+    // Update rolling terrain, swaying grass carpet & nearby chunks
     this.updateTerrain(this.camFocusX, this.camFocusZ);
+    this.updateGrassCarpet(this.camFocusX, this.camFocusZ);
     this.updateWorldChunks(this.camFocusX, this.camFocusZ, state.biome);
 
     // Update Enemies (velocity-driven natural locomotion, zero bounce-walk, articulated limbs & horror sway)
@@ -1560,7 +1877,8 @@ export class WorldRenderer3D {
       aliveEnemyIds.add(e.id);
       let rig = this.enemyRigs.get(e.id);
       if (!rig) {
-        rig = createEnemyModel(e.arch, e.isElite, e.isBoss);
+        const isRiftGuardian = e.isBoss && !e.isFinalBoss;
+        rig = createEnemyModel(e.arch, e.isElite, e.isBoss, isRiftGuardian);
         rig.root.rotation.y = Math.PI / 2 - Math.atan2(state.py - e.y, state.px - e.x);
         this.enemyRigs.set(e.id, rig);
         this.scene.add(rig.root);
@@ -1682,6 +2000,19 @@ export class WorldRenderer3D {
         if (halo) {
           halo.rotation.z = t * 0.55 + e.seed;
         }
+        const riftHalo = rig.body.getObjectByName('riftHalo');
+        if (riftHalo) {
+          riftHalo.rotation.z = -t * 0.9 + e.seed;
+          const inner = riftHalo.getObjectByName('riftInnerRing');
+          if (inner) {
+            inner.rotation.z = t * 1.45;
+            inner.rotation.x = 0.45 + Math.sin(t * 1.6 + e.seed) * 0.14;
+          }
+        }
+        const riftShards = rig.body.getObjectByName('riftShards');
+        if (riftShards) {
+          riftShards.rotation.y = t * 1.15 + e.seed;
+        }
       }
 
       for (const mat of rig.flashMaterials) {
@@ -1736,11 +2067,12 @@ export class WorldRenderer3D {
           pRing.matInner.opacity = 0.56;
           pRing.matPip.color.setHex(0xffb84d);
         } else {
-          pRing.matOuter.color.set(e.isBoss ? ELEMENT_META[e.arch.element].color : '#f0b84d');
-          pRing.matOuter.opacity = 0.78;
-          pRing.matInner.color.setHex(e.isBoss ? 0xffe49c : 0xffdf85);
-          pRing.matInner.opacity = 0.44;
-          pRing.matPip.color.setHex(0xffe07d);
+          const isRift = e.isBoss && !e.isFinalBoss;
+          pRing.matOuter.color.set(isRift ? '#a855f7' : e.isBoss ? ELEMENT_META[e.arch.element].color : '#f0b84d');
+          pRing.matOuter.opacity = isRift ? 0.84 : 0.78;
+          pRing.matInner.color.setHex(isRift ? 0xe879f9 : e.isBoss ? 0xffe49c : 0xffdf85);
+          pRing.matInner.opacity = isRift ? 0.52 : 0.44;
+          pRing.matPip.color.setHex(isRift ? 0xc084fc : 0xffe07d);
         }
 
         // Orbiting phase diamond pips (3 active in Phase I, 2 in II, 1 in III)
@@ -1990,7 +2322,7 @@ export class WorldRenderer3D {
       this.particleColors[i * 3 + 1] = _tmpColor.g;
       this.particleColors[i * 3 + 2] = _tmpColor.b;
     }
-    this.particlePoints.geometry.setDrawRange(0, pCount);
+    this.particlePoints.geometry.setDrawRange(0, Math.min(pCount, this.maxParticleDraw));
     this.particlePoints.geometry.attributes.position.needsUpdate = true;
     this.particlePoints.geometry.attributes.color.needsUpdate = true;
 
@@ -2012,7 +2344,10 @@ export class WorldRenderer3D {
       this.skyMat.uniforms.horizonColor.value.copy(this.baseHorizonColor);
     }
 
-    // Animate nearby shrines, creaking windmill sails & flickering war braziers
+    // Update GPU wind wave uniform for meadow grass carpet
+    this.grassWindUniform.value = state.elapsedTime;
+
+    // Animate nearby shrines, gentle forest tree sway, creaking windmill sails & flickering war braziers
     for (const [, grp] of this.chunkGroups) {
       const shrines = grp.userData.shrines as THREE.Group[] | undefined;
       if (shrines) {
@@ -2028,6 +2363,15 @@ export class WorldRenderer3D {
           if (rA) rA.rotation.z = state.elapsedTime * 0.9;
           if (rB) rB.rotation.z = -state.elapsedTime * 0.65;
           if (rune) rune.rotation.z = state.elapsedTime * 0.32;
+        }
+      }
+      const trees = grp.userData.trees as THREE.Group[] | undefined;
+      if (trees) {
+        for (let i = 0; i < trees.length; i++) {
+          const tr = trees[i];
+          const phase = tr.position.x * 0.18 + tr.position.z * 0.14;
+          tr.rotation.z = Math.sin(state.elapsedTime * 1.15 + phase) * 0.022;
+          tr.rotation.x = Math.cos(state.elapsedTime * 0.92 + phase) * 0.015;
         }
       }
       const sails = grp.userData.sails as THREE.Object3D[] | undefined;
@@ -2439,30 +2783,36 @@ export class WorldRenderer3D {
         rig.root.position.set(wx, wy, wz);
         rig.root.scale.setScalar(r);
 
-        // Swirling animated GLSL plasma ground disc + rising danger fill
+        // Swirling animated GLSL plasma ground disc + rising danger fill (sharper pulse on boss telegraphs!)
+        const isBossTelegraph = a.kind === 'boss_telegraph';
+        const warnPulse = isBossTelegraph ? 0.5 + 0.5 * Math.sin(elapsedTime * 16) : 0;
         rig.plasmaMat.uniforms.uColor.value.set(a.color);
         rig.plasmaMat.uniforms.uTime.value = elapsedTime;
         rig.plasmaMat.uniforms.uFill.value = Math.min(0.98, progress);
         rig.plasmaMat.uniforms.uMode.value = isTelegraph ? 1.0 : 0.0;
-        rig.plasmaMat.uniforms.uIntensity.value = isTelegraph ? 0.62 + progress * 0.42 : ratio * 0.96;
+        rig.plasmaMat.uniforms.uIntensity.value = isTelegraph
+          ? 0.68 + progress * 0.44 + warnPulse * 0.24
+          : ratio * 0.96;
 
         // Crisp counter-rotating 512px runic perimeter & inner arcane sigil
-        rig.runeOuter.rotation.y = elapsedTime * (isTelegraph ? -1.4 : 2.1);
+        rig.runeOuter.rotation.y = elapsedTime * (isTelegraph ? (isBossTelegraph ? -2.4 : -1.4) : 2.1);
         const outerMat = rig.runeOuter.material as THREE.MeshBasicMaterial;
-        outerMat.color.set(a.color);
-        outerMat.opacity = isTelegraph ? 0.48 + progress * 0.44 : ratio * 0.85;
+        outerMat.color.set(isBossTelegraph && warnPulse > 0.65 ? '#fff0d4' : a.color);
+        outerMat.opacity = isTelegraph ? Math.min(1, 0.56 + progress * 0.42 + warnPulse * 0.18) : ratio * 0.85;
 
         rig.sigilInner.rotation.y = -elapsedTime * (isTelegraph ? 1.8 : 2.8);
-        rig.sigilInner.scale.setScalar(isTelegraph ? 0.45 + progress * 0.5 : 0.62 + progress * 0.25);
+        rig.sigilInner.scale.setScalar(isTelegraph ? 0.45 + progress * 0.52 : 0.62 + progress * 0.25);
         const innerMat = rig.sigilInner.material as THREE.MeshBasicMaterial;
         innerMat.color.set(a.color);
-        innerMat.opacity = isTelegraph ? 0.35 + progress * 0.4 : ratio * 0.62;
+        innerMat.opacity = isTelegraph ? 0.42 + progress * 0.42 : ratio * 0.62;
 
         // Rising cylindrical energy curtain (gives true 3D volume to AoEs!)
         rig.curtainMat.uniforms.uColor.value.set(a.color);
         rig.curtainMat.uniforms.uTime.value = elapsedTime;
-        rig.curtainMat.uniforms.uOpacity.value = isTelegraph ? 0.26 + progress * 0.42 : ratio * 0.68;
-        rig.curtain.scale.set(1, isTelegraph ? 0.42 + progress * 0.45 : Math.max(0.2, 0.95 - progress * 0.4), 1);
+        rig.curtainMat.uniforms.uOpacity.value = isTelegraph
+          ? 0.3 + progress * 0.44 + warnPulse * 0.14
+          : ratio * 0.68;
+        rig.curtain.scale.set(1, isTelegraph ? 0.46 + progress * 0.48 : Math.max(0.2, 0.95 - progress * 0.4), 1);
 
         // Molten volcanic meteor descending from the sky onto telegraph!
         if (a.kind === 'meteor_telegraph') {

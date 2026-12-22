@@ -1,6 +1,6 @@
 import { getCreatureById } from './data';
 import { ensureDailyBounties, getStarterLoadout, getTodayDateKey } from './gearSystem';
-import type { CreatureDefinition, ElementType, GemItem, GemType, MusicTrackId, PersistentSave, RarityTier } from './types';
+import type { CreatureDefinition, ElementType, GemItem, GemType, GraphicsQuality, MusicTrackId, PersistentSave, RarityTier } from './types';
 
 const VALID_TRACKS = new Set<MusicTrackId>([
   'vigil_keep',
@@ -242,6 +242,7 @@ function buildDefaultSave(): PersistentSave {
       sfxVolume: 0.8,
       reducedShake: false,
       showDamageNumbers: true,
+      graphicsQuality: 'high',
     },
   };
   return ensureDailyBounties(base);
@@ -314,6 +315,10 @@ export function sanitizeSaveObject(parsed: Partial<PersistentSave>): PersistentS
         typeof parsed.settings?.sfxVolume === 'number' && Number.isFinite(parsed.settings.sfxVolume)
           ? Math.max(0, Math.min(1, parsed.settings.sfxVolume))
           : defaults.settings.sfxVolume,
+      graphicsQuality: ((): GraphicsQuality => {
+        const gq = parsed.settings?.graphicsQuality;
+        return gq === 'low' || gq === 'medium' || gq === 'high' ? gq : 'high';
+      })(),
     },
     unlockedHeroes:
       Array.isArray(parsed.unlockedHeroes) && parsed.unlockedHeroes.length > 0

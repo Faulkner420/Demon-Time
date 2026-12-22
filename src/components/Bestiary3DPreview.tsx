@@ -468,7 +468,7 @@ export function Bestiary3DPreview({ entry, discovered }: Bestiary3DPreviewProps)
 
       const arch = buildArchetypeForEntry(nextEntry);
       const isEliteRig = Boolean(nextEntry.isElite || nextEntry.isBoss);
-      const rig = createEnemyModel(arch, isEliteRig, nextEntry.isBoss);
+      const rig = createEnemyModel(arch, isEliteRig, nextEntry.isBoss, Boolean(nextEntry.isRiftGuardian));
       activeRig = rig;
       activeDiscovered = nextDiscovered;
       activeAccentHex = nextEntry.accent;
@@ -815,6 +815,19 @@ export function Bestiary3DPreview({ entry, discovered }: Bestiary3DPreviewProps)
           const halo = rig.body.getObjectByName('sovereignHalo');
           if (halo) {
             halo.rotation.z = t * (0.48 + strike * 1.15);
+          }
+          const riftHalo = rig.body.getObjectByName('riftHalo');
+          if (riftHalo) {
+            riftHalo.rotation.z = -t * (0.85 + strike * 1.6);
+            const inner = riftHalo.getObjectByName('riftInnerRing');
+            if (inner) {
+              inner.rotation.z = t * (1.4 + strike * 2.1);
+              inner.rotation.x = 0.45 + Math.sin(t * 1.8) * 0.14;
+            }
+          }
+          const riftShards = rig.body.getObjectByName('riftShards');
+          if (riftShards) {
+            riftShards.rotation.y = t * (1.1 + strike * 2.2);
           }
         }
 

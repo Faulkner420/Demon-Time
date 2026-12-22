@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Music, SlidersHorizontal, Volume2, VolumeX, Check, Sparkles, X, Cloud } from 'lucide-react';
+import { Music, SlidersHorizontal, Volume2, VolumeX, Check, Sparkles, X, Cloud, Monitor } from 'lucide-react';
 import { MUSIC_TRACKS } from '../game/audio';
-import type { MusicTrackId, PersistentSave } from '../game/types';
+import type { GraphicsQuality, MusicTrackId, PersistentSave } from '../game/types';
 
 interface AudioSettingsPopoverProps {
   open: boolean;
@@ -47,9 +47,19 @@ export function AudioSettingsPopover({
     };
   }, [open, onClose]);
 
-  const { muted, musicTrack, musicVolume, sfxVolume } = save.settings;
+  const { muted, musicTrack, musicVolume, sfxVolume, graphicsQuality = 'high' } = save.settings;
   const musicPct = Math.round(musicVolume * 100);
   const sfxPct = Math.round(sfxVolume * 100);
+
+  const handleGraphicsQuality = (quality: GraphicsQuality) => {
+    onUpdateSave((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        graphicsQuality: quality,
+      },
+    }));
+  };
 
   const handleSelectTrack = (id: MusicTrackId) => {
     onUnlockAudio?.();
@@ -104,7 +114,7 @@ export function AudioSettingsPopover({
             <div className="flex items-center gap-2">
               <SlidersHorizontal className="w-4 h-4 text-[#f0c46c]" />
               <h3 className="font-display text-base font-bold text-[#f6e8c8]">
-                Audio Settings
+                Settings
               </h3>
             </div>
             <div className="flex items-center gap-1.5">
@@ -236,6 +246,44 @@ export function AudioSettingsPopover({
                       )}
                       {active && <Check className="w-3.5 h-3.5 text-[#f0c46c]" />}
                     </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Graphics Quality Presets */}
+          <div className="pt-3.5 mt-3.5 border-t border-[#d9a043]/15">
+            <div className="flex items-center justify-between text-xs mb-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#e8d9b5]">
+                <Monitor className="w-3.5 h-3.5 text-[#7fe3ff]" />
+                <span>Graphics Quality</span>
+              </span>
+              <span className="text-[10px] text-[#9ea69c] capitalize">
+                {graphicsQuality === 'low' ? 'Best FPS' : graphicsQuality === 'medium' ? 'Balanced' : 'Full Detail'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0a1310] border border-white/10">
+              {(
+                [
+                  { id: 'low', label: 'Low' },
+                  { id: 'medium', label: 'Medium' },
+                  { id: 'high', label: 'High' },
+                ] as { id: GraphicsQuality; label: string }[]
+              ).map((preset) => {
+                const active = graphicsQuality === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleGraphicsQuality(preset.id)}
+                    className={`py-1.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#fbbf24]/25 text-[#fde68a] border border-[#fbbf24]/55'
+                        : 'text-[#a8b0a8] hover:text-white border border-transparent'
+                    }`}
+                  >
+                    {preset.label}
                   </button>
                 );
               })}

@@ -10,7 +10,6 @@ import {
   Star,
   Crown,
   Flame,
-  Skull,
   AlertTriangle,
   Diamond,
   Zap,
@@ -300,9 +299,11 @@ export function GameHud({
               boxShadow:
                 snap.warning.kind === 'final_boss' || snap.warning.phase === 3
                   ? 'inset 0 0 110px rgba(230, 48, 56, 0.42)'
-                  : snap.warning.kind === 'boss' || snap.warning.kind === 'phase'
-                    ? `inset 0 0 90px ${ELEMENT_META[snap.warning.element].glow}`
-                    : 'inset 0 0 70px rgba(240, 178, 66, 0.28)',
+                  : snap.warning.kind === 'boss'
+                    ? 'inset 0 0 95px rgba(168, 85, 247, 0.38)'
+                    : snap.warning.kind === 'phase'
+                      ? `inset 0 0 90px ${ELEMENT_META[snap.warning.element].glow}`
+                      : 'inset 0 0 70px rgba(240, 178, 66, 0.28)',
             }}
           />
         )}
@@ -310,8 +311,9 @@ export function GameHud({
         {/* Cinematic Boss Health Bar & Phase Indicator Ring */}
         {snap.bossActive && (() => {
           const elMeta = ELEMENT_META[snap.bossElement];
+          const isRift = !snap.bossIsFinal;
           const phase = snap.bossPhase;
-          const phaseColor = phase === 3 ? '#ff4254' : phase === 2 ? '#ff9f2e' : elMeta.color;
+          const phaseColor = phase === 3 ? '#ff4254' : phase === 2 ? '#ff9f2e' : isRift ? '#c084fc' : elMeta.color;
           const phaseLabel = phase === 3 ? 'PHASE III · CATACLYSM' : phase === 2 ? 'PHASE II · ENRAGED' : 'PHASE I';
           const ringRadius = 22;
           const ringCirc = 2 * Math.PI * ringRadius;
@@ -325,12 +327,21 @@ export function GameHud({
                   background:
                     phase === 3
                       ? 'linear-gradient(180deg, rgba(46, 12, 16, 0.92) 0%, rgba(16, 8, 10, 0.95) 100%)'
-                      : 'linear-gradient(180deg, rgba(16, 26, 22, 0.92) 0%, rgba(8, 13, 12, 0.95) 100%)',
-                  borderColor: phase === 3 ? 'rgba(255, 66, 84, 0.78)' : 'rgba(217, 160, 67, 0.68)',
+                      : isRift
+                        ? 'linear-gradient(180deg, rgba(32, 16, 54, 0.92) 0%, rgba(12, 8, 22, 0.95) 100%)'
+                        : 'linear-gradient(180deg, rgba(16, 26, 22, 0.92) 0%, rgba(8, 13, 12, 0.95) 100%)',
+                  borderColor:
+                    phase === 3
+                      ? 'rgba(255, 66, 84, 0.78)'
+                      : isRift
+                        ? 'rgba(192, 132, 252, 0.72)'
+                        : 'rgba(217, 160, 67, 0.68)',
                   boxShadow:
                     phase === 3
                       ? '0 10px 34px rgba(0,0,0,0.7), 0 0 30px rgba(255, 66, 84, 0.36)'
-                      : `0 10px 30px rgba(0,0,0,0.65), 0 0 22px ${elMeta.softBg}`,
+                      : isRift
+                        ? '0 10px 30px rgba(0,0,0,0.68), 0 0 24px rgba(168, 85, 247, 0.34)'
+                        : `0 10px 30px rgba(0,0,0,0.65), 0 0 22px ${elMeta.softBg}`,
                 }}
               >
                 <div className="flex items-center gap-4">
@@ -371,10 +382,19 @@ export function GameHud({
                         {snap.bossIsFinal ? (
                           <Crown className="w-5 h-5 text-[#ffd966] fill-[#ffd966]/40 shrink-0" />
                         ) : (
-                          <Skull className="w-5 h-5 text-[#ff8e6e] shrink-0" />
+                          <Zap className="w-5 h-5 text-[#c084fc] fill-[#a855f7]/35 shrink-0" />
                         )}
-                        <span className="font-display font-bold text-base md:text-xl text-[#fff1cc] truncate drop-shadow">
+                        <span className={`font-display font-bold text-base md:text-xl truncate drop-shadow ${isRift ? 'text-[#f3e8ff]' : 'text-[#fff1cc]'}`}>
                           {snap.bossName}
+                        </span>
+                        <span
+                          className={`hidden sm:inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider shrink-0 border ${
+                            isRift
+                              ? 'bg-[#2e1065]/80 text-[#e9d5ff] border-[#a855f7]/45'
+                              : 'bg-[#3b290e]/80 text-[#ffe699] border-[#d9a043]/45'
+                          }`}
+                        >
+                          {isRift ? 'Rift Guardian' : 'Final Sovereign'}
                         </span>
                       </div>
 
@@ -419,7 +439,9 @@ export function GameHud({
                               ? 'linear-gradient(90deg, #8f1422 0%, #ff3347 65%, #ff9c5a 100%)'
                               : phase === 2
                                 ? 'linear-gradient(90deg, #a64914 0%, #ff9f2e 65%, #ffe066 100%)'
-                                : `linear-gradient(90deg, ${elMeta.color} 0%, #f5c95c 100%)`,
+                                : isRift
+                                  ? 'linear-gradient(90deg, #5b21b6 0%, #a855f7 58%, #f0abfc 100%)'
+                                  : `linear-gradient(90deg, ${elMeta.color} 0%, #f5c95c 100%)`,
                         }}
                       />
                       {/* Phase divider notches */}
@@ -479,7 +501,8 @@ export function GameHud({
           const w = snap.warning;
           const elMeta = ELEMENT_META[w.element];
           const isDanger = w.kind === 'final_boss' || w.phase === 3;
-          const accent = isDanger ? '#ff4d5c' : w.kind === 'elite' ? '#ffca57' : elMeta.color;
+          const isRiftWarn = w.kind === 'boss';
+          const accent = isDanger ? '#ff4d5c' : isRiftWarn ? '#c084fc' : w.kind === 'elite' ? '#ffca57' : elMeta.color;
 
           return (
             <div key={w.id} className="fixed top-[20%] left-1/2 -translate-x-1/2 z-20 w-[min(94vw,700px)] px-4 pointer-events-none">
@@ -488,7 +511,9 @@ export function GameHud({
                 style={{
                   background: isDanger
                     ? 'linear-gradient(90deg, rgba(20,6,8,0.1) 0%, rgba(56,12,18,0.92) 20%, rgba(56,12,18,0.92) 80%, rgba(20,6,8,0.1) 100%)'
-                    : 'linear-gradient(90deg, rgba(10,16,14,0.1) 0%, rgba(22,30,24,0.92) 20%, rgba(22,30,24,0.92) 80%, rgba(10,16,14,0.1) 100%)',
+                    : isRiftWarn
+                      ? 'linear-gradient(90deg, rgba(16,8,30,0.1) 0%, rgba(44,18,78,0.92) 20%, rgba(44,18,78,0.92) 80%, rgba(16,8,30,0.1) 100%)'
+                      : 'linear-gradient(90deg, rgba(10,16,14,0.1) 0%, rgba(22,30,24,0.92) 20%, rgba(22,30,24,0.92) 80%, rgba(10,16,14,0.1) 100%)',
                   borderColor: `${accent}88`,
                   boxShadow: `0 14px 42px rgba(0,0,0,0.7), 0 0 34px ${accent}42`,
                 }}
@@ -503,7 +528,7 @@ export function GameHud({
                 />
                 <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-bold uppercase tracking-[0.26em]" style={{ color: accent }}>
                   <AlertTriangle className="w-4 h-4" />
-                  <span>{w.kind === 'final_boss' ? 'Final Sovereign' : w.kind === 'phase' ? 'Phase Shift' : w.kind === 'boss' ? 'Boss Rift' : 'Horde Threat'}</span>
+                  <span>{w.kind === 'final_boss' ? 'Final Sovereign' : w.kind === 'phase' ? 'Phase Shift' : w.kind === 'boss' ? 'Rift Guardian' : 'Horde Threat'}</span>
                   <AlertTriangle className="w-4 h-4" />
                 </div>
                 <div className="font-display text-3xl sm:text-4xl font-bold tracking-wider text-[#fff2d2] mt-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">

@@ -443,6 +443,8 @@ export function Hero3DPreview({
         activeRig.leftArmPivot.rotation.set(0, 0, 0);
         activeRig.rightArmPivot.rotation.set(0, 0, 0);
         activeRig.headGroup.rotation.set(0, 0, 0);
+        activeRig.hairBackGroup.rotation.set(0, 0, 0);
+        activeRig.sideLocksGroup.rotation.set(0, 0, 0);
         activeRig.mantleGroup.rotation.set(0, 0, 0);
         activeRig.skirtGroup.rotation.set(0, 0, 0);
 
@@ -690,6 +692,12 @@ export function Hero3DPreview({
       activeRig.headGroup.rotation.x = -runFactor * 0.18 + breathe * 0.025;
       activeRig.headGroup.rotation.y = Math.sin(elapsed * 1.1) * 0.08 * (1 - atkEnv);
       activeRig.headGroup.rotation.z = Math.sin(cycle * 0.5) * 0.03 * runFactor;
+      activeRig.hairBackGroup.rotation.x =
+        0.04 + runFactor * 0.34 + Math.sin(elapsed * 3.8) * 0.05 * (0.55 + runFactor) + atkEnv * 0.22;
+      activeRig.hairBackGroup.rotation.z = Math.sin(elapsed * 2.1) * 0.04 - bodyTwist * 0.28;
+      activeRig.sideLocksGroup.rotation.x =
+        0.02 + runFactor * 0.18 + Math.cos(elapsed * 3.4) * 0.04 * (0.5 + runFactor);
+      activeRig.sideLocksGroup.rotation.z = Math.sin(elapsed * 2.4) * 0.035 - bodyTwist * 0.2;
       activeRig.mantleGroup.rotation.x =
         runFactor * 0.22 + Math.sin(elapsed * 4.5) * 0.035 * (0.45 + runFactor) + atkEnv * 0.16;
       activeRig.skirtGroup.rotation.x =

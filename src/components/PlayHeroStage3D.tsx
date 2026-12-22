@@ -371,6 +371,10 @@ export function PlayHeroStage3D({
       heroRig.body.position.y = breathe * 0.022;
       heroRig.body.rotation.y = Math.sin(elapsed * 0.85) * 0.04;
       heroRig.headGroup.rotation.y = Math.sin(elapsed * 1.15) * 0.08 * (1 - atkEnv);
+      heroRig.hairBackGroup.rotation.x = 0.04 + Math.sin(elapsed * 3.2) * 0.038 + atkEnv * 0.18;
+      heroRig.hairBackGroup.rotation.z = Math.sin(elapsed * 1.9) * 0.032;
+      heroRig.sideLocksGroup.rotation.x = 0.02 + Math.cos(elapsed * 2.9) * 0.028 + atkEnv * 0.1;
+      heroRig.sideLocksGroup.rotation.z = Math.sin(elapsed * 2.2) * 0.026;
       heroRig.mantleGroup.rotation.x = Math.sin(elapsed * 4.0) * 0.025 + atkEnv * 0.14;
       heroRig.forgeAura.rotation.z = elapsed * 1.05;
 

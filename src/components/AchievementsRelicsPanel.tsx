@@ -46,7 +46,7 @@ interface AchievementsRelicsPanelProps {
 
 type CatFilter = 'all' | AchievementCategory;
 
-function formatRelicInRunStat(statKey: string, perLevel: number, unit: string): string {
+function formatRelicInRunStat(perLevel: number, unit: string): string {
   if (unit === '%') return `+${Math.round(perLevel * 100)}% per Lv`;
   return `+${perLevel}${unit} per Lv`;
 }
@@ -675,7 +675,7 @@ export function AchievementsRelicsPanel({
                       </div>
                       <p className="text-[11px] text-[#b8b09c] leading-snug">{relic.description}</p>
                       <div className="text-[11px] font-mono-nums text-[#d9c9a3]">
-                        In-Run: {formatRelicInRunStat(relic.statKey, relic.perLevel, relic.unit)}
+                        In-Run: {formatRelicInRunStat(relic.perLevel, relic.unit)}
                       </div>
                       {pairedMove && (
                         <div className="text-[10px] text-[#f0cf82]">

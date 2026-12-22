@@ -73,31 +73,32 @@ function pbrMat(
     specularIntensity?: number;
   } = {}
 ): THREE.MeshPhysicalMaterial {
-  const ns = opts.normalScale ?? (opts.normalMap ? 0.95 : 1);
+  const ns = opts.normalScale ?? (opts.normalMap ? 1.16 : 1);
+  const metal = opts.metalness ?? 0.1;
   return new THREE.MeshPhysicalMaterial({
     color,
-    roughness: opts.roughness ?? 0.52,
-    metalness: opts.metalness ?? 0.1,
-    clearcoat: opts.clearcoat ?? 0,
-    clearcoatRoughness: opts.clearcoatRoughness ?? 0.2,
+    roughness: opts.roughness ?? 0.48,
+    metalness: metal,
+    clearcoat: opts.clearcoat ?? (metal > 0.45 ? 0.24 : 0),
+    clearcoatRoughness: opts.clearcoatRoughness ?? 0.22,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 0,
     transparent: opts.transparent ?? false,
     opacity: opts.opacity ?? 1,
     side: opts.side ?? THREE.FrontSide,
-    map: opts.map,
-    bumpMap: opts.normalMap ? undefined : opts.bumpMap,
-    bumpScale: opts.normalMap ? 0 : (opts.bumpScale ?? (opts.bumpMap ? 0.05 : 0)),
-    normalMap: opts.normalMap,
+    ...(opts.map ? { map: opts.map } : {}),
+    ...(!opts.normalMap && opts.bumpMap ? { bumpMap: opts.bumpMap } : {}),
+    bumpScale: opts.normalMap ? 0 : (opts.bumpScale ?? (opts.bumpMap ? 0.055 : 0)),
+    ...(opts.normalMap ? { normalMap: opts.normalMap } : {}),
     normalScale: new THREE.Vector2(ns, ns),
     sheen: opts.sheen ?? 0,
     sheenRoughness: opts.sheenRoughness ?? 0.65,
-    anisotropy: opts.anisotropy ?? 0,
+    anisotropy: opts.anisotropy ?? (metal > 0.6 ? 0.42 : 0),
     anisotropyRotation: opts.anisotropyRotation ?? 0,
     iridescence: opts.iridescence ?? 0,
     iridescenceIOR: opts.iridescenceIOR ?? 1.45,
-    envMapIntensity: opts.envMapIntensity ?? 1.25,
-    specularIntensity: opts.specularIntensity ?? 1.0,
+    envMapIntensity: opts.envMapIntensity ?? (metal > 0.45 ? 1.65 : 1.38),
+    specularIntensity: opts.specularIntensity ?? 1.12,
     flatShading: false,
   });
 }
@@ -744,7 +745,12 @@ export interface EnemyModelRig {
   hpColor: string;
 }
 
-export function createEnemyModel(arch: EnemyArchetype, isElite: boolean, isBoss: boolean): EnemyModelRig {
+export function createEnemyModel(
+  arch: EnemyArchetype,
+  isElite: boolean,
+  isBoss: boolean,
+  isRiftGuardian = false
+): EnemyModelRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -827,8 +833,229 @@ export function createEnemyModel(arch: EnemyArchetype, isElite: boolean, isBoss:
   let tentacles: THREE.Group[] | undefined;
   let floatHeight = 0;
 
-  if (isBoss) {
-    // Towering nightmarish Demon Lord Boss: split hellfire ribcage armor, thorn crown, skull helm, veined bat wings & runeblade
+  if (isBoss && isRiftGuardian) {
+    // Distinct Mid-Run Rift Guardian: obsidian-indigo void carapace, fractured amethyst crystal crown,
+    // pulsing fissure vortex core, dual counter-rotating breach portal halo & orbiting crystal shards
+    locomotion = 'boss';
+    const riftShellMat = pbrMat(0x281845, {
+      normalMap,
+      normalScale: 1.1,
+      roughness: 0.24,
+      metalness: 0.72,
+      iridescence: 0.65,
+      iridescenceIOR: 1.52,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.65,
+    });
+    const riftTrimMat = pbrMat(0x4b2a7e, {
+      roughness: 0.28,
+      metalness: 0.85,
+      anisotropy: 0.7,
+      clearcoat: 0.55,
+      envMapIntensity: 1.65,
+    });
+    const riftCoreMat = pbrMat(0xc084fc, {
+      roughness: 0.08,
+      metalness: 0.18,
+      emissive: 0xa855f7,
+      emissiveIntensity: 1.55,
+      clearcoat: 1.0,
+      envMapIntensity: 1.8,
+    });
+    const riftEdgeMat = pbrMat(0xf0abfc, {
+      roughness: 0.1,
+      metalness: 0.25,
+      emissive: 0xe879f9,
+      emissiveIntensity: 1.25,
+      clearcoat: 1.0,
+    });
+    flashMaterials.length = 0;
+    flashMaterials.push(riftShellMat, riftTrimMat);
+
+    leftLeg = addArticulatedLeg(body, -1, 0.84, 0.3, riftShellMat, riftTrimMat, ironMat, 0.98);
+    rightLeg = addArticulatedLeg(body, 1, 0.84, 0.3, riftShellMat, riftTrimMat, ironMat, 0.98);
+    leftArm = addArticulatedArm(body, -1, 1.94, 0.62, riftShellMat, riftTrimMat, 1.08, 0.36);
+    rightArm = addArticulatedArm(body, 1, 1.94, 0.62, riftShellMat, riftTrimMat, 1.08, 0.5);
+
+    const torso = new THREE.Mesh(getSculptedTorsoGeo('boss', 1.66, 1.22), riftShellMat);
+    torso.position.y = 0.84;
+    torso.castShadow = true;
+    body.add(torso);
+
+    // Unstable violet rift-vortex chest cavity with crystal fissure ribs
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 1), riftCoreMat);
+    core.scale.set(0.86, 1.48, 0.58);
+    core.position.set(0, 1.68, 0.45);
+    body.add(core);
+    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.04, 10, 28), riftEdgeMat);
+    coreRing.position.set(0, 1.68, 0.42);
+    body.add(coreRing);
+
+    for (let r = 0; r < 3; r++) {
+      for (const dir of [-1, 1]) {
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), r === 1 ? riftEdgeMat : riftTrimMat);
+        shard.scale.set(0.65, 2.2, 0.55);
+        shard.position.set(dir * (0.42 + r * 0.05), 1.44 + r * 0.24, 0.36);
+        shard.rotation.z = dir * (0.55 + r * 0.14);
+        body.add(shard);
+      }
+    }
+
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.075, 10, 24), riftTrimMat);
+    belt.rotation.x = Math.PI / 2;
+    belt.position.y = 1.0;
+    body.add(belt);
+    const waistCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), riftCoreMat);
+    waistCrystal.scale.set(0.85, 1.4, 0.65);
+    waistCrystal.position.set(0, 1.0, 0.5);
+    body.add(waistCrystal);
+
+    // Asymmetric jagged crystal pauldrons
+    for (const dir of [-1, 1]) {
+      const pg = new THREE.Group();
+      const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 1), riftShellMat);
+      cap.scale.set(1.05, 0.72, 1.0);
+      pg.add(cap);
+      for (let s = 0; s < 3; s++) {
+        const crystal = new THREE.Mesh(
+          new THREE.ConeGeometry(0.085 - s * 0.014, 0.82 - s * 0.18, 5),
+          s === 0 ? riftCoreMat : riftEdgeMat
+        );
+        crystal.position.set(dir * (0.14 + s * 0.16), 0.38 + (s === 0 ? 0.16 : 0), (s - 1) * 0.15);
+        crystal.rotation.z = dir * -(0.28 + s * 0.3);
+        pg.add(crystal);
+      }
+      pg.position.set(dir * 0.88, 2.08, 0);
+      pg.rotation.z = dir * -0.28;
+      body.add(pg);
+    }
+
+    // Masked amethyst Rift Sentinel helm with hovering fractured crystal crown
+    headGroup = new THREE.Group();
+    headGroup.position.set(0, 2.58, 0.1);
+    const helm = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 2), riftShellMat);
+    helm.scale.set(0.88, 1.18, 0.98);
+    helm.castShadow = true;
+    headGroup.add(helm);
+    const visorBand = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.12, 0.24), riftTrimMat);
+    visorBand.position.set(0, 0.02, 0.32);
+    headGroup.add(visorBand);
+    addSinisterEyes(headGroup, '#f0abfc', 0x1a0b2e, 0.02, 0.42, 0.15, 0.11, 0.44);
+    addCurvedHornPair(headGroup, 0x3b1f6e, 0.16, 0.32, 1.38, 0.44);
+    // Floating fractured amethyst crown spikes
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const crownShard = new THREE.Mesh(
+        new THREE.ConeGeometry(0.055, i % 2 === 0 ? 0.42 : 0.26, 4),
+        i % 2 === 0 ? riftCoreMat : riftEdgeMat
+      );
+      crownShard.position.set(Math.cos(a) * 0.44, 0.56, Math.sin(a) * 0.44);
+      crownShard.rotation.z = -Math.cos(a) * 0.25;
+      crownShard.rotation.x = Math.sin(a) * 0.25;
+      headGroup.add(crownShard);
+    }
+    body.add(headGroup);
+
+    // Sleek crystalline void-wing fins (clearly sharper than Sovereign bat wings)
+    const wings = buildDemonWingPair(0x160a2e, '#5b21b6', '#e879f9', 1.98, 1.88, -0.38);
+    body.add(wings.group);
+    leftWing = wings.left;
+    rightWing = wings.right;
+
+    cape = addTatteredCape(body, riftShellMat, 2.02, -0.4, 1.48, 2.05);
+
+    // Jagged Void-Breach Halberd / Rift Glaive in right hand
+    const glaiveMat = pbrMat(0xffffff, {
+      map: getRunicBladeTexture('#e879f9'),
+      roughness: 0.12,
+      metalness: 0.88,
+      anisotropy: 0.85,
+      emissive: 0xa855f7,
+      emissiveIntensity: 0.78,
+      clearcoat: 0.92,
+      envMapIntensity: 1.9,
+    });
+    const glaive = buildBeveledBlade(2.55, 0.26, glaiveMat, riftTrimMat);
+    glaive.position.set(0.16, -0.58, 0.46);
+    glaive.rotation.x = 1.08;
+    glaive.rotation.z = -0.1;
+    rightArm.add(glaive);
+
+    // Off-hand orbiting breach focus crystal
+    const focus = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), riftCoreMat);
+    focus.scale.set(0.72, 1.55, 0.72);
+    focus.position.set(-0.14, -0.58, 0.36);
+    leftArm.add(focus);
+
+    // Dual counter-rotating Void Breach Portal Halo behind shoulders
+    const riftHalo = new THREE.Group();
+    riftHalo.name = 'riftHalo';
+    riftHalo.position.set(0, 2.55, -0.56);
+    const outerPortal = new THREE.Mesh(
+      new THREE.TorusGeometry(1.36, 0.048, 12, 48),
+      riftCoreMat
+    );
+    const innerPortal = new THREE.Mesh(
+      new THREE.TorusGeometry(1.06, 0.028, 10, 42),
+      riftEdgeMat
+    );
+    innerPortal.name = 'riftInnerRing';
+    innerPortal.rotation.x = 0.45;
+    innerPortal.rotation.y = 0.35;
+    const portalDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(1.02, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x7c3aed,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    riftHalo.add(outerPortal, innerPortal, portalDisc);
+    body.add(riftHalo);
+
+    // Orbiting amethyst rift shards
+    const riftShards = new THREE.Group();
+    riftShards.name = 'riftShards';
+    riftShards.position.set(0, 1.75, 0);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const orbShard = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.14, 0),
+        i % 2 === 0 ? riftCoreMat : riftEdgeMat
+      );
+      orbShard.scale.set(0.62, 1.65, 0.62);
+      orbShard.position.set(Math.cos(a) * 1.48, Math.sin(a * 2) * 0.28, Math.sin(a) * 1.48);
+      orbShard.rotation.set(0.3, a, 0.45);
+      riftShards.add(orbShard);
+    }
+    body.add(riftShards);
+
+    // Violet breach ground sigils
+    for (const [rIn, rOut, op, hex] of [
+      [1.26, 1.48, 0.78, 0xa855f7],
+      [1.72, 1.84, 0.46, 0xe879f9],
+    ] as const) {
+      const tGeo = new THREE.RingGeometry(rIn, rOut, 6);
+      tGeo.rotateX(-Math.PI / 2);
+      const tMesh = new THREE.Mesh(
+        tGeo,
+        new THREE.MeshBasicMaterial({
+          color: hex,
+          transparent: true,
+          opacity: op,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      tMesh.position.y = 0.05;
+      root.add(tMesh);
+    }
+  } else if (isBoss) {
+    // Towering nightmarish Final Sovereign Boss: split hellfire ribcage armor, thorn crown, skull helm, veined bat wings & golden runeblade
     locomotion = 'boss';
     leftLeg = addArticulatedLeg(body, -1, 0.88, 0.34, darkMat, mainMat, ironMat, 1.06);
     rightLeg = addArticulatedLeg(body, 1, 0.88, 0.34, darkMat, mainMat, ironMat, 1.06);

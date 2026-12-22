@@ -1,5 +1,6 @@
 import type {
   BiomeDefinition,
+  BiomeId,
   CreatureDefinition,
   ElementType,
   EnemyArchetype,
@@ -566,6 +567,15 @@ export const BIOMES: BiomeDefinition[] = [
     stoneDropBonus: 'arcane',
   },
 ];
+
+export const RIFT_GUARDIAN_NAMES: Record<BiomeId, string> = {
+  emerald_canopy: 'Canopy Tear Warden',
+  amber_hollow: 'Hollow Breach Sentinel',
+  mistfall_ruins: 'Tide-Split Herald',
+  ember_ridge: 'Magma Rift Executioner',
+  frostveil_clearing: 'Rime Fissure Stalker',
+  astral_sanctum: 'Void Threshold Keeper',
+};
 
 export const MOVES: MoveDefinition[] = [
   {

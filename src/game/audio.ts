@@ -291,7 +291,6 @@ export class AudioEngine {
   private sfxBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
   private musicDry: GainNode | null = null;
-  private musicReverb: ConvolverNode | null = null;
   private musicReverbSend: GainNode | null = null;
   private windNode: AudioBufferSourceNode | null = null;
   private windGain: GainNode | null = null;
@@ -403,7 +402,6 @@ export class AudioEngine {
     this.sfxBus = null;
     this.musicBus = null;
     this.musicDry = null;
-    this.musicReverb = null;
     this.musicReverbSend = null;
     this.windGain = null;
   }
@@ -442,7 +440,6 @@ export class AudioEngine {
     reverbSend.connect(reverb);
     reverb.connect(reverbHp);
     reverbHp.connect(musicBus);
-    this.musicReverb = reverb;
     this.musicReverbSend = reverbSend;
 
     // Soft looping wind-shimmer noise bed for mystical tracks

@@ -382,67 +382,76 @@ export function createCompanionModel(def: CreatureDefinition, shiny: boolean): C
   const furMat = new THREE.MeshPhysicalMaterial({
     map: furBundle.map,
     bumpMap: furBundle.bumpMap,
-    bumpScale: 0.055,
-    roughness: 0.78,
-    metalness: 0.02,
-    sheen: 0.62,
-    sheenRoughness: 0.58,
+    bumpScale: 0.068,
+    roughness: 0.72,
+    metalness: 0.03,
+    sheen: 0.78,
+    sheenRoughness: 0.48,
+    envMapIntensity: 1.25,
   });
   const accentMat = new THREE.MeshPhysicalMaterial({
     color: accent,
-    roughness: 0.34,
-    metalness: 0.14,
+    roughness: 0.3,
+    metalness: 0.18,
     emissive: accent,
-    emissiveIntensity: shiny ? 0.45 : 0.12,
-    clearcoat: 0.35,
+    emissiveIntensity: shiny ? 0.5 : 0.14,
+    clearcoat: 0.45,
+    envMapIntensity: 1.4,
   });
   const darkMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e1816,
-    roughness: 0.52,
-    metalness: 0.08,
-    sheen: 0.25,
+    roughness: 0.48,
+    metalness: 0.1,
+    sheen: 0.32,
   });
   const creamMat = new THREE.MeshPhysicalMaterial({
     color: 0xf4ead6,
     bumpMap: furBundle.bumpMap,
-    bumpScale: 0.03,
-    roughness: 0.78,
-    sheen: 0.5,
+    bumpScale: 0.036,
+    roughness: 0.72,
+    sheen: 0.65,
+    envMapIntensity: 1.22,
   });
   const goldMat = new THREE.MeshPhysicalMaterial({
     color: 0xf2c95c,
-    roughness: 0.18,
-    metalness: 0.94,
-    clearcoat: 0.45,
+    roughness: 0.15,
+    metalness: 0.96,
+    anisotropy: 0.78,
+    clearcoat: 0.55,
+    envMapIntensity: 1.85,
   });
   const scaleMat = new THREE.MeshPhysicalMaterial({
     map: scaleBundle.map,
     bumpMap: scaleBundle.bumpMap,
-    bumpScale: 0.055,
-    roughness: 0.24,
-    metalness: 0.34,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.15,
+    bumpScale: 0.068,
+    roughness: 0.2,
+    metalness: 0.38,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.12,
+    iridescence: shiny ? 0.42 : 0.18,
+    envMapIntensity: 1.58,
   });
   const pinkMat = new THREE.MeshPhysicalMaterial({
     color: 0xeda0ac,
-    roughness: 0.46,
-    clearcoat: 0.2,
+    roughness: 0.42,
+    clearcoat: 0.25,
   });
   const runeGlowMat = new THREE.MeshPhysicalMaterial({
     color: elemHex,
     emissive: elemHex,
-    emissiveIntensity: shiny ? 1.25 : 0.78,
-    roughness: 0.12,
+    emissiveIntensity: shiny ? 1.38 : 0.88,
+    roughness: 0.1,
     metalness: 0.22,
     clearcoat: 1.0,
+    envMapIntensity: 1.65,
   });
   const saddleClothMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(primary).multiplyScalar(0.72),
-    roughness: 0.72,
-    sheen: 0.85,
-    sheenRoughness: 0.55,
+    roughness: 0.68,
+    sheen: 0.9,
+    sheenRoughness: 0.48,
     sheenColor: new THREE.Color(accent),
+    envMapIntensity: 1.22,
   });
   const emissiveMats: THREE.MeshStandardMaterial[] = [accentMat, runeGlowMat];
 
